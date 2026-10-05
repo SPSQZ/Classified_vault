@@ -1,0 +1,151 @@
+# ==============================================================================
+# CLASSIFIED VAULT - HARDENED SECURITY .GITIGNORE
+# ==============================================================================
+# Critical Rule: Never commit vaults, keys, decrypted data, or local credentials.
+# ==============================================================================
+
+# --- 0. INTERNAL DOCUMENTATION & SPECS ---
+# Keep all internal blueprints, threat analyses, and architecture files strictly local
+*.md
+!README.md
+!readme.md
+docs/
+
+# --- 1. VAULT STORAGE & ENCRYPTED BLOBS ---
+*.vault
+*.vault.meta
+*.enc
+*.encrypted
+*.bin
+*.blob
+*.safe
+*.crypted
+data/
+vault_store/
+storage/
+secure_store/
+
+# --- 2. CRYPTOGRAPHIC KEYS & SECRETS ---
+*.key
+*.pem
+*.pub
+*.crt
+*.cert
+*.pfx
+*.p12
+*.asc
+*.sig
+*.kdbx
+*.seed
+*.mnemonic
+emergency_kit*
+recovery_codes*
+backup_codes*
+master.key
+totp_secret*
+token.json
+session.json
+
+# --- 3. RUNTIME DECRYPTED & TEMPORARY FILES ---
+temp/
+tmp/
+cache/
+decrypted/
+*.decrypted
+*.unlocked
+memory_dump/
+scratch/
+ramdisk/
+*.swap
+*.swp
+*.bak
+
+# --- 4. BIOMETRIC, AUDIO & SENSOR DUMPS ---
+*.wav
+*.mp3
+*.aac
+*.pcm
+*.raw
+*.onnx
+*.weights
+recordings/
+captured_frames/
+biometrics_cache/
+face_landmarks/
+
+# --- 5. LOCAL DATABASES & AUDIT LOGS ---
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.log
+logs/
+audit/
+telemetry/
+*.dump
+*.dmp
+*.core
+
+# --- 6. ENVIRONMENT & LOCAL OVERRIDES ---
+.env
+.env.local
+.env.*.local
+*.local
+secrets.json
+app.config.local.*
+
+# --- 7. OS SPECIFIC ARTIFACTS ---
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*.lnk
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Linux
+*~
+.directory
+
+# --- 8. BUILD ARTIFACTS & DEPENDENCIES ---
+# Node / Web / Electron
+node_modules/
+dist/
+build/
+out/
+.next/
+.turbo/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Rust / Tauri
+target/
+src-tauri/target/
+Cargo.lock
+
+# Python (if helper scripts used)
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# --- 9. IDE & EDITOR FILES ---
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+*.sublime-project
+*.sublime-workspace
+.project
+.settings/
