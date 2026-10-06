@@ -1,0 +1,268 @@
+/**
+ * ==============================================================================
+ * CLASSIFIED VAULT - BASE & LAYOUT STYLES
+ * ==============================================================================
+ * Core CSS reset, dark cyber aesthetic, glowing buttons, inputs, and animations.
+ * ==============================================================================
+ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg-abyss);
+  color: var(--color-text-dim);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  user-select: none;
+}
+
+/* --- CYBER GRID & AMBIENT VIGNETTE --- */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background-image: 
+    linear-gradient(to right, rgba(0, 229, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 229, 255, 0.03) 1px, transparent 1px);
+  background-size: 32px 32px;
+  pointer-events: none;
+  z-index: 0;
+}
+
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background: radial-gradient(circle at 50% 30%, rgba(0, 255, 157, 0.04) 0%, transparent 70%),
+              radial-gradient(circle at 90% 90%, rgba(0, 229, 255, 0.03) 0%, transparent 60%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* --- APP ROOT CONTAINER --- */
+.app-root {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  z-index: 1;
+}
+
+/* --- TYPOGRAPHY UTILITIES --- */
+h1, h2, h3, h4, h5, h6 {
+  color: var(--color-text-bright);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.font-mono {
+  font-family: var(--font-mono);
+}
+
+.text-secure {
+  color: var(--color-secure);
+}
+
+.text-radar {
+  color: var(--color-radar);
+}
+
+.text-alert {
+  color: var(--color-alert);
+}
+
+.text-warning {
+  color: var(--color-warning);
+}
+
+.text-dim {
+  color: var(--color-text-dim);
+}
+
+.text-bright {
+  color: var(--color-text-bright);
+}
+
+/* --- CYBER BUTTONS --- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--color-text-bright);
+  outline: none;
+}
+
+.btn:hover {
+  background: var(--bg-card-hover);
+  border-color: rgba(255, 255, 255, 0.2);
+  transform: translateY(-1px);
+}
+
+.btn:active {
+  transform: translateY(0);
+}
+
+.btn-primary {
+  background: linear-gradient(135deg, rgba(0, 255, 157, 0.2), rgba(0, 229, 255, 0.15));
+  border-color: var(--color-secure);
+  color: var(--color-secure);
+  box-shadow: 0 0 16px var(--color-secure-glow);
+}
+
+.btn-primary:hover {
+  background: linear-gradient(135deg, rgba(0, 255, 157, 0.3), rgba(0, 229, 255, 0.25));
+  box-shadow: 0 0 24px var(--color-secure-glow);
+}
+
+.btn-alert {
+  background: linear-gradient(135deg, rgba(255, 42, 95, 0.2), rgba(255, 42, 95, 0.1));
+  border-color: var(--color-alert);
+  color: var(--color-alert);
+  box-shadow: 0 0 16px var(--color-alert-glow);
+}
+
+.btn-alert:hover {
+  background: linear-gradient(135deg, rgba(255, 42, 95, 0.3), rgba(255, 42, 95, 0.2));
+  box-shadow: 0 0 24px var(--color-alert-glow);
+}
+
+/* --- CYBER INPUT FIELDS --- */
+.input-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.input-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.input-field {
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  color: var(--color-text-pure);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  outline: none;
+  transition: all var(--transition-fast);
+}
+
+.input-field:focus {
+  border-color: var(--color-radar);
+  box-shadow: 0 0 12px var(--color-radar-glow);
+}
+
+.input-field::placeholder {
+  color: var(--color-muted);
+}
+
+/* --- STATUS PILLS & BADGES --- */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.badge-secure {
+  background: rgba(0, 255, 157, 0.1);
+  color: var(--color-secure);
+  border: 1px solid rgba(0, 255, 157, 0.25);
+}
+
+.badge-radar {
+  background: rgba(0, 229, 255, 0.1);
+  color: var(--color-radar);
+  border: 1px solid rgba(0, 229, 255, 0.25);
+}
+
+.badge-alert {
+  background: rgba(255, 42, 95, 0.1);
+  color: var(--color-alert);
+  border: 1px solid rgba(255, 42, 95, 0.25);
+}
+
+.badge-warning {
+  background: rgba(255, 183, 3, 0.1);
+  color: var(--color-warning);
+  border: 1px solid rgba(255, 183, 3, 0.25);
+}
+
+/* --- PULSING DOT INDICATOR --- */
+.pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: currentColor;
+  box-shadow: 0 0 8px currentColor;
+  animation: pulse-glow 2s infinite ease-in-out;
+}
+
+@keyframes pulse-glow {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.85);
+  }
+}
+
+/* --- SCROLLBAR SYSTEM --- */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-deep);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--bg-card-hover);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-muted);
+}
