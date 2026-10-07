@@ -29,27 +29,10 @@ body {
   user-select: none;
 }
 
-/* --- CYBER GRID & AMBIENT VIGNETTE --- */
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  background-image: 
-    linear-gradient(to right, rgba(0, 229, 255, 0.03) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(0, 229, 255, 0.03) 1px, transparent 1px);
-  background-size: 32px 32px;
-  pointer-events: none;
-  z-index: 0;
-}
-
+/* --- MINIMALIST CLEAN MATTE CANVAS --- */
+body::before,
 body::after {
-  content: '';
-  position: fixed;
-  inset: 0;
-  background: radial-gradient(circle at 50% 30%, rgba(0, 255, 157, 0.04) 0%, transparent 70%),
-              radial-gradient(circle at 90% 90%, rgba(0, 229, 255, 0.03) 0%, transparent 60%);
-  pointer-events: none;
-  z-index: 0;
+  display: none;
 }
 
 /* --- APP ROOT CONTAINER --- */
