@@ -22,8 +22,9 @@ docs/
 *.crypted
 data/
 vault_store/
-storage/
+/storage/
 secure_store/
+!src/storage/
 
 # --- 2. CRYPTOGRAPHIC KEYS & SECRETS ---
 *.key

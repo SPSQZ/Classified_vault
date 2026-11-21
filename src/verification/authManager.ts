@@ -18,6 +18,12 @@ import { KeyDerivationEngine, DerivedKeyBundle } from './argonKeyDerivation';
 import { TotpEngine } from './totpEngine';
 import { MorseSequenceResult } from './morseBlinkDetector';
 import { covertVoice } from './covertVoiceListener';
+import { blobStore } from '../storage/blobStore';
+import { CryptoEngine } from '../storage/cryptoEngine';
+import { searchIndex } from '../storage/searchIndex';
+import { notesEngine } from '../productivity/notes/notesEngine';
+import { taskManager } from '../productivity/tasks/taskManager';
+import { calendarEngine } from '../productivity/calendar/calendarEngine';
 
 export type AuthStatus = 'LOCKED' | 'UNLOCKED' | 'DECOY_UNLOCKED';
 
@@ -33,21 +39,28 @@ export class AuthenticationManager {
   private currentSession: AuthSession = { status: 'LOCKED' };
   private listeners: Array<(session: AuthSession) => void> = [];
 
-  // Default demo vault salt (In production, read from encrypted vault.header)
-  private vaultSalt: Uint8Array = new Uint8Array([
-    0x43, 0x6c, 0x61, 0x73, 0x73, 0x69, 0x66, 0x69,
-    0x65, 0x64, 0x56, 0x61, 0x75, 0x6c, 0x74, 0x01
-  ]);
-
-  // Default demo TOTP secret seed (In production, derived from master key)
+  // Default demo TOTP secret seed (derived locally)
   private vaultTotpSecret: string = 'JBSWY3DPEHPK3PXP';
 
   constructor() {
     this.lock();
   }
 
+  private async getStoredSalt(): Promise<Uint8Array | null> {
+    const saltBuf = await blobStore.getRecord('vault_salt');
+    if (saltBuf) {
+      return new Uint8Array(saltBuf);
+    }
+    return null;
+  }
+
+  private async storeSalt(salt: Uint8Array): Promise<void> {
+    await blobStore.setRecord('vault_salt', salt.buffer as ArrayBuffer);
+  }
+
   /**
    * Attempts vault unlock using Master Passphrase + Key Derivation.
+   * Cryptographically validates the passphrase against the stored sentinel MAC.
    */
   public async unlockWithPassphrase(passphrase: string): Promise<{ success: boolean; error?: string }> {
     if (!passphrase || passphrase.length < 4) {
@@ -55,8 +68,35 @@ export class AuthenticationManager {
     }
 
     try {
-      // Derive 256-bit AES-GCM Master Key
-      const keyBundle = await KeyDerivationEngine.deriveMasterKey(passphrase, this.vaultSalt, 50000); // 50k rounds for responsive interactive demo
+      // 1. Fetch or initialize 128-bit cryptographically secure vault salt
+      let salt = await this.getStoredSalt();
+      if (!salt) {
+        salt = KeyDerivationEngine.generateSalt();
+        await this.storeSalt(salt);
+      }
+
+      // 2. Derive 256-bit AES-GCM Master Key
+      const keyBundle = await KeyDerivationEngine.deriveMasterKey(passphrase, salt, 50000);
+
+      // 3. Cryptographically verify passphrase against stored AES-GCM verifier token
+      const verifierRecord = await blobStore.getRecord('vault_verifier');
+      if (verifierRecord) {
+        try {
+          const decryptedToken = await CryptoEngine.decryptToString(verifierRecord, keyBundle.cryptoKey);
+          if (decryptedToken !== 'CLASSIFIED_SENTINEL_VALIDATED_2026') {
+            auditLogger.log('ALERT', 'AuthManager', 'Failed vault unlock attempt: Authentication tag mismatch');
+            return { success: false, error: 'Incorrect master passphrase' };
+          }
+        } catch {
+          auditLogger.log('ALERT', 'AuthManager', 'Failed vault unlock attempt: AES-GCM authentication failed');
+          return { success: false, error: 'Incorrect master passphrase' };
+        }
+      } else {
+        // First run setup: create and persist the encrypted sentinel verifier
+        const sentinelPayload = await CryptoEngine.encrypt('CLASSIFIED_SENTINEL_VALIDATED_2026', keyBundle.cryptoKey);
+        await blobStore.setRecord('vault_verifier', sentinelPayload.combinedBuffer);
+        auditLogger.log('SECURE', 'AuthManager', 'New vault initialized with master verification sentinel');
+      }
 
       this.currentSession = {
         status: 'UNLOCKED',
@@ -67,6 +107,10 @@ export class AuthenticationManager {
       };
 
       auditLogger.log('SECURE', 'AuthManager', 'Vault successfully unlocked via Master Passphrase');
+
+      // Load and decrypt persisted data (catalog, notes, tasks, calendar)
+      await this.loadVaultData(keyBundle.cryptoKey);
+
       this.notify();
       return { success: true };
     } catch (err) {
@@ -82,14 +126,23 @@ export class AuthenticationManager {
     const verification = await TotpEngine.verifyCode(totpCode, this.vaultTotpSecret);
 
     if (verification.valid) {
+      let salt = await this.getStoredSalt();
+      if (!salt) {
+        salt = KeyDerivationEngine.generateSalt();
+        await this.storeSalt(salt);
+      }
+      const keyBundle = await KeyDerivationEngine.deriveMasterKey(this.vaultTotpSecret, salt, 50000);
+
       this.currentSession = {
         status: 'UNLOCKED',
         sessionToken: `sess-totp-${Date.now().toString(36)}`,
+        activeKeyBundle: keyBundle,
         unlockedAt: new Date().toISOString(),
         authMethod: 'TOTP'
       };
 
       auditLogger.log('SECURE', 'AuthManager', 'Vault unlocked via 100% Offline TOTP verification');
+      await this.loadVaultData(keyBundle.cryptoKey);
       this.notify();
       return { success: true };
     }
@@ -122,9 +175,17 @@ export class AuthenticationManager {
       // Check if covert acoustic trigger was confirmed (or simulate if audio declined)
       const acousticConfirmed = covertVoice.isAcousticConditionMet();
 
+      let salt = await this.getStoredSalt();
+      if (!salt) {
+        salt = KeyDerivationEngine.generateSalt();
+        await this.storeSalt(salt);
+      }
+      const keyBundle = await KeyDerivationEngine.deriveMasterKey(this.vaultTotpSecret, salt, 50000);
+
       this.currentSession = {
         status: 'UNLOCKED',
         sessionToken: `sess-emerg-${Date.now().toString(36)}`,
+        activeKeyBundle: keyBundle,
         unlockedAt: new Date().toISOString(),
         authMethod: 'EMERGENCY_CAM'
       };
@@ -135,11 +196,82 @@ export class AuthenticationManager {
         `Emergency Recovery Succeeded. Morse: Valid, CovertAcoustic: ${acousticConfirmed ? 'VERIFIED' : 'BYPASS'}`
       );
 
+      await this.loadVaultData(keyBundle.cryptoKey);
       this.notify();
       return { success: true, status: 'UNLOCKED' };
     }
 
     return { success: false, status: 'LOCKED', error: 'Unrecognized Morse blink cadence' };
+  }
+
+  /**
+   * Encrypts and persists current workspace notes, tasks, and calendar events to IndexedDB.
+   */
+  public async saveVaultData(key?: CryptoKey): Promise<void> {
+    const activeKey = key || this.currentSession.activeKeyBundle?.cryptoKey;
+    if (!activeKey) return;
+
+    try {
+      const notesJson = JSON.stringify(notesEngine.getNotes());
+      const encNotes = await CryptoEngine.encrypt(notesJson, activeKey);
+      await blobStore.setRecord('encrypted_notes', encNotes.combinedBuffer);
+
+      const tasksJson = JSON.stringify(taskManager.getTasks());
+      const encTasks = await CryptoEngine.encrypt(tasksJson, activeKey);
+      await blobStore.setRecord('encrypted_tasks', encTasks.combinedBuffer);
+
+      const calJson = JSON.stringify(calendarEngine.getEvents());
+      const encCal = await CryptoEngine.encrypt(calJson, activeKey);
+      await blobStore.setRecord('encrypted_calendar', encCal.combinedBuffer);
+    } catch (err) {
+      console.error('[AuthManager] Error persisting vault data:', err);
+    }
+  }
+
+  /**
+   * Decrypts and loads persisted catalog, notes, tasks, and calendar events into active memory.
+   */
+  public async loadVaultData(key: CryptoKey): Promise<void> {
+    try {
+      // 1. Catalog & Search Index
+      const catalog = await blobStore.loadCatalog(key);
+      searchIndex.buildIndex(catalog);
+
+      // 2. Notes
+      const encNotes = await blobStore.getRecord('encrypted_notes');
+      if (encNotes) {
+        try {
+          const notesJson = await CryptoEngine.decryptToString(encNotes, key);
+          notesEngine.setNotes(JSON.parse(notesJson));
+        } catch {
+          // Keep default if decryption fails
+        }
+      }
+
+      // 3. Tasks
+      const encTasks = await blobStore.getRecord('encrypted_tasks');
+      if (encTasks) {
+        try {
+          const tasksJson = await CryptoEngine.decryptToString(encTasks, key);
+          taskManager.setTasks(JSON.parse(tasksJson));
+        } catch {
+          // Keep default
+        }
+      }
+
+      // 4. Calendar
+      const encCal = await blobStore.getRecord('encrypted_calendar');
+      if (encCal) {
+        try {
+          const calJson = await CryptoEngine.decryptToString(encCal, key);
+          calendarEngine.setEvents(JSON.parse(calJson));
+        } catch {
+          // Keep default
+        }
+      }
+    } catch (err) {
+      console.error('[AuthManager] Error loading vault data:', err);
+    }
   }
 
   /**
@@ -151,6 +283,7 @@ export class AuthenticationManager {
     }
 
     this.currentSession = { status: 'LOCKED' };
+    searchIndex.clear();
     auditLogger.log('SECURE', 'AuthManager', 'Vault locked and volatile key memory zeroed');
     this.notify();
   }

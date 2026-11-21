@@ -73,6 +73,11 @@ export class NetworkSentinelHook {
    */
   private evaluateUrl(targetUrl: string): { allowed: boolean; reason: string } {
     try {
+      // In-memory protocol buffers (blob: and data:) are 100% local RAM buffers and never hit network sockets
+      if (targetUrl.startsWith('blob:') || targetUrl.startsWith('data:')) {
+        return { allowed: true, reason: 'In-memory local protocol buffer permitted' };
+      }
+
       // In Tier 1: Zero tolerance. No exceptions.
       if (this.currentTier === 'STRICT_AIRGAP') {
         return {
@@ -140,7 +145,6 @@ export class NetworkSentinelHook {
 
       self.allowedCount++;
       auditLogger.log('INFO', 'NetworkHook.Fetch', `PERMITTED: Local request to ${urlString}`);
-      self.notify();
       return self.originalFetch(input, init);
     };
 

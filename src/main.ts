@@ -15,9 +15,11 @@
 // Step 1: Pre-Auth Sentinel (Must execute first to hook network before any other code)
 import { sentinel } from './sentinel/sentinelCore';
 import { SignalRadarHUD } from './components/SignalRadarHUD';
+import { MobileAirBridgePortal } from './ecosystem/mobilePortal';
 
 class ClassifiedVaultApp {
   private hud: SignalRadarHUD | null = null;
+  private mobilePortal: MobileAirBridgePortal | null = null;
 
   constructor() {
     this.init();
@@ -31,6 +33,13 @@ class ClassifiedVaultApp {
       throw new Error('Fatal: #app mount element not found in DOM.');
     }
 
+    // Check if running on mobile phone scanning the QR pairing link
+    if (window.location.hash.startsWith('#airbridge')) {
+      console.log('%c[AIR-BRIDGE] Mounting Mobile Portal for Phone Device...', 'color: #00e5ff; font-weight: bold;');
+      this.mobilePortal = new MobileAirBridgePortal(appContainer);
+      return;
+    }
+
     // Step 2: Mount the Pre-Auth Signal Radar HUD
     this.hud = new SignalRadarHUD(appContainer);
 
@@ -40,6 +49,10 @@ class ClassifiedVaultApp {
 
   public getHUD(): SignalRadarHUD | null {
     return this.hud;
+  }
+
+  public getMobilePortal(): MobileAirBridgePortal | null {
+    return this.mobilePortal;
   }
 }
 

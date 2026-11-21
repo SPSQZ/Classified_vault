@@ -48,6 +48,14 @@ export class NotesEngine {
     return [...this.notes];
   }
 
+  public setNotes(notes: NoteDoc[]): void {
+    this.notes = [...notes];
+    if (this.notes.length > 0 && !this.notes.some(n => n.id === this.activeNoteId)) {
+      this.activeNoteId = this.notes[0].id;
+    }
+    this.notify();
+  }
+
   public getActiveNote(): NoteDoc {
     return this.notes.find((n) => n.id === this.activeNoteId) || this.notes[0];
   }

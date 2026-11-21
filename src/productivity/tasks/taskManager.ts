@@ -63,6 +63,11 @@ export class TaskManager {
     return [...this.tasks];
   }
 
+  public setTasks(tasks: VaultTask[]): void {
+    this.tasks = [...tasks];
+    this.notify();
+  }
+
   public addTask(title: string, priority: TaskPriority = 'MEDIUM', tag: string = '#general'): VaultTask {
     const newTask: VaultTask = {
       id: `task-${Date.now().toString(36)}`,

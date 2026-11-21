@@ -38,7 +38,7 @@ import { BackupPacker } from '../storage/backupPacker';
 
 import { notesEngine } from '../productivity/notes/notesEngine';
 import { taskManager, TaskPriority } from '../productivity/tasks/taskManager';
-import { calendarEngine } from '../productivity/calendar/calendarEngine';
+import { calendarEngine, CalendarEventItem } from '../productivity/calendar/calendarEngine';
 import { canvasEngine, CanvasTool } from '../productivity/canvas/canvasEngine';
 
 import { airBridge } from '../ecosystem/airBridgeServer';
@@ -58,6 +58,22 @@ export class SignalRadarHUD {
   private currentPreviewStream: ActiveStream | null = null;
   private previewItemName: string = '';
   private previewContentText: string = '';
+
+  // Notes dynamic panel visibility
+  private notesPanelSidebar: boolean = true;
+  private notesPanelEditor: boolean = true;
+  private notesPanelPreview: boolean = true;
+
+  // Calendar agenda & filter state
+  private selectedCalendarDate: string = '';
+  private calendarFilter: 'ALL' | 'SELECTED' | 'UPCOMING' = 'ALL';
+  private showEventScheduler: boolean = false;
+  private showNewNoteModal: boolean = false;
+
+  // HUD Toast notification
+  private toastMessage: string | null = null;
+  private toastType: 'INFO' | 'SUCCESS' | 'ALERT' = 'INFO';
+  private toastTimeoutId: number | null = null;
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -151,6 +167,12 @@ export class SignalRadarHUD {
 
       <!-- IN-MEMORY MODAL PREVIEW (ZERO %TEMP% DISK LEAK) -->
       ${this.renderModalPreview()}
+
+      <!-- NEW NOTE IN-APP MODAL (ZERO BROWSER POPUPS) -->
+      ${this.renderNewNoteModal()}
+
+      <!-- HUD TOAST NOTIFICATIONS -->
+      ${this.renderToast()}
     `;
 
     this.attachEvents();
@@ -159,6 +181,69 @@ export class SignalRadarHUD {
       const canvasEl = document.getElementById('infinite-whiteboard-canvas') as HTMLCanvasElement;
       if (canvasEl) canvasEngine.mount(canvasEl);
     }
+  }
+
+  private renderNewNoteModal(): string {
+    if (!this.showNewNoteModal) return '';
+    return `
+      <div class="vault-modal-overlay" id="new-note-modal-overlay">
+        <div class="vault-modal-card" style="max-width: 440px;">
+          <div class="vault-modal-header">
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <span class="subsystem-badge">ENCRYPTED NOTE</span>
+              <span style="font-weight: 600; font-size: 13px; color: var(--color-text-pure);">Create Classified Note</span>
+            </div>
+            <button class="minimal-btn secondary-btn" id="btn-close-new-note-modal" style="height: 24px; padding: 0 8px; font-size: 11px;">✕</button>
+          </div>
+          <div class="vault-modal-body" style="padding: 16px; display: flex; flex-direction: column; gap: 14px;">
+            <div>
+              <label style="display: block; font-size: 11px; font-weight: 500; color: var(--color-text-dim); margin-bottom: 6px;">NOTE FILENAME</label>
+              <input 
+                type="text" 
+                id="input-modal-note-title" 
+                class="minimal-input" 
+                value="New Classified Note.md" 
+                placeholder="e.g. Operation_Chronos.md" 
+                style="width: 100%; height: 34px; font-size: 13px;"
+              />
+            </div>
+            <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px;">
+              <button class="minimal-btn secondary-btn" id="btn-cancel-new-note" style="height: 32px; padding: 0 14px; font-size: 12px;">Cancel</button>
+              <button class="minimal-btn primary-btn" id="btn-confirm-new-note" style="height: 32px; padding: 0 16px; font-size: 12px; width: auto;">Create Note</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  public showToast(message: string, type: 'INFO' | 'SUCCESS' | 'ALERT' = 'INFO'): void {
+    if (this.toastTimeoutId !== null) {
+      window.clearTimeout(this.toastTimeoutId);
+    }
+    this.toastMessage = message;
+    this.toastType = type;
+    this.render();
+
+    this.toastTimeoutId = window.setTimeout(() => {
+      this.toastMessage = null;
+      this.toastTimeoutId = null;
+      this.render();
+    }, 4500);
+  }
+
+  private renderToast(): string {
+    if (!this.toastMessage) return '';
+    const icon = this.toastType === 'SUCCESS' ? '🟢' : (this.toastType === 'ALERT' ? '🔴' : 'ℹ️');
+    return `
+      <div class="hud-toast-container">
+        <div class="hud-toast-item type-${this.toastType.toLowerCase()}">
+          <span style="font-size: 14px;">${icon}</span>
+          <div style="flex: 1; font-weight: 500; font-size: 12px; line-height: 1.4;">${this.toastMessage}</div>
+          <button id="btn-close-toast" style="background: transparent; border: none; color: var(--color-muted); cursor: pointer; padding: 2px 4px; font-size: 12px;">✕</button>
+        </div>
+      </div>
+    `;
   }
 
   // --- SCREEN 1: MINIMALIST OPENING UNLOCK VIEW (IMAGE 1 TOP SKETCH) ---
@@ -269,7 +354,7 @@ export class SignalRadarHUD {
   }
 
   // --- SCREEN 2: DETAILED MONITOR LOGS VIEW (IMAGE 1 BOTTOM SKETCH) ---
-  private renderLogsView(net: any, events: AuditEvent[]): string {
+  private renderLogsView(net: ReturnType<typeof networkSentinel.getStats>, events: AuditEvent[]): string {
     const filteredEvents = events.filter((e) => e.level === this.activeLogTab).reverse();
 
     return `
@@ -422,6 +507,7 @@ export class SignalRadarHUD {
           </div>
 
           <input type="file" id="file-importer-input" style="display: none;" />
+          <input type="file" id="backup-importer-input" accept=".cvault,application/json" style="display: none;" />
           <button class="minimal-btn primary-btn" id="btn-import-file" style="height: 32px; font-size: 12px; padding: 0 12px; width: auto;">
             <span>📁 Import & Encrypt</span>
           </button>
@@ -429,7 +515,10 @@ export class SignalRadarHUD {
             <span>📝 New Doc</span>
           </button>
           <button class="minimal-btn secondary-btn" id="btn-export-backup" style="height: 32px; font-size: 12px; padding: 0 12px;" title="Export portable .cvault encrypted snapshot">
-            <span>💾 USB Backup (.cvault)</span>
+            <span>💾 Export .cvault</span>
+          </button>
+          <button class="minimal-btn secondary-btn" id="btn-import-backup" style="height: 32px; font-size: 12px; padding: 0 12px;" title="Restore encrypted .cvault archive">
+            <span>📥 Import .cvault</span>
           </button>
         </div>
 
@@ -485,46 +574,108 @@ export class SignalRadarHUD {
     `;
   }
 
-  // --- MODULE 2: NOTES ENGINE ---
+  // --- MODULE 2: NOTES ENGINE (DYNAMIC MULTI-PANEL MARKDOWN) ---
   private renderNotesModule(): string {
     const notes = notesEngine.getNotes();
     const activeNote = notesEngine.getActiveNote();
     const renderedHtml = notesEngine.renderMarkdownToHtml(activeNote ? activeNote.content : '');
 
+    // Dynamic grid columns based on user selection (all 3, 2, or 1 open)
+    const cols: string[] = [];
+    if (this.notesPanelSidebar) cols.push('240px');
+    if (this.notesPanelEditor) cols.push('1fr');
+    if (this.notesPanelPreview) cols.push('1fr');
+
+    const gridStyle = cols.length > 0
+      ? `grid-template-columns: ${cols.join(' ')};`
+      : 'display: flex; justify-content: center; align-items: center; min-height: 480px;';
+
     return `
-      <div class="notes-container">
-        <!-- Sidebar -->
-        <div class="notes-sidebar">
-          <div style="padding: 8px 12px; border-bottom: 1px solid var(--border-subtle); display: flex; justify-content: space-between; align-items: center;">
-            <span style="font-size: 11px; font-weight: 600; color: var(--color-text-dim);">ENCRYPTED NOTES</span>
+      <div style="display: flex; flex-direction: column; gap: 8px; flex: 1;">
+        <!-- NOTES TOP CONTROL TOOLBAR -->
+        <div class="notes-toolbar">
+          <div class="notes-toolbar-group">
+            <span style="font-size: 11px; font-weight: 600; color: var(--color-text-dim); margin-right: 2px;">PANELS:</span>
+            <button class="notes-panel-pill ${this.notesPanelSidebar ? 'active' : ''}" id="btn-toggle-panel-sidebar" title="Toggle Notes File List">
+              📁 Files (${notes.length})
+            </button>
+            <button class="notes-panel-pill ${this.notesPanelEditor ? 'active' : ''}" id="btn-toggle-panel-editor" title="Toggle Markdown Editor">
+              ✏️ Editor
+            </button>
+            <button class="notes-panel-pill ${this.notesPanelPreview ? 'active' : ''}" id="btn-toggle-panel-preview" title="Toggle Live Preview">
+              👁️ Preview
+            </button>
+
+            <span style="color: var(--border-subtle); margin: 0 4px;">|</span>
+            <span style="font-size: 11px; color: var(--color-muted);">Presets:</span>
+            <button class="minimal-btn secondary-btn" id="btn-preset-all3" style="height: 24px; padding: 0 8px; font-size: 10px;">All 3</button>
+            <button class="minimal-btn secondary-btn" id="btn-preset-split" style="height: 24px; padding: 0 8px; font-size: 10px;">Editor + Preview</button>
+            <button class="minimal-btn secondary-btn" id="btn-preset-editor" style="height: 24px; padding: 0 8px; font-size: 10px;">Editor Focus</button>
+            <button class="minimal-btn secondary-btn" id="btn-preset-preview" style="height: 24px; padding: 0 8px; font-size: 10px;">Reader Focus</button>
+          </div>
+
+          <div class="notes-toolbar-group">
+            <!-- Markdown format buttons -->
+            <button class="notes-format-btn" data-format="bold" title="Bold (**text**)"><strong>B</strong></button>
+            <button class="notes-format-btn" data-format="italic" title="Italic (*text*)"><em>I</em></button>
+            <button class="notes-format-btn" data-format="h1" title="Heading 1 (# )">H1</button>
+            <button class="notes-format-btn" data-format="h2" title="Heading 2 (## )">H2</button>
+            <button class="notes-format-btn" data-format="list" title="Bullet List (- )">• List</button>
+            <button class="notes-format-btn" data-format="task" title="Checklist (- [ ])">☑ Task</button>
+            <button class="notes-format-btn" data-format="code" title="Inline Code (\`code\`)">&lt;/&gt;</button>
+            <button class="notes-format-btn" data-format="link" title="Internal Note Link ([[...]])">🔗 Link</button>
+
+            <span style="color: var(--border-subtle); margin: 0 4px;">|</span>
             <button class="minimal-btn primary-btn" id="btn-add-note-inline" style="padding: 2px 8px; font-size: 11px; height: 24px; width: auto;">+ New</button>
+            ${activeNote ? `
+              <button class="minimal-btn secondary-btn" id="btn-delete-active-note" style="padding: 2px 8px; font-size: 11px; height: 24px; color: var(--color-alert);" title="Shred current encrypted note">🗑️ Shred</button>
+            ` : ''}
           </div>
-          <div class="notes-list">
-            ${notes
-              .map(
-                (n) => `
-              <div class="note-item-card ${n.id === activeNote?.id ? 'active' : ''}" data-note-id="${n.id}">
-                <div style="font-weight: 500; font-size: 13px; color: var(--color-text-bright);">${n.title}</div>
-                <div style="font-size: 10px; color: var(--color-muted); margin-top: 2px;">${new Date(n.updatedAt).toLocaleDateString()}</div>
+        </div>
+
+        <!-- DYNAMIC PANELS CONTAINER -->
+        <div class="notes-container" style="${gridStyle}">
+          ${cols.length === 0 ? `
+            <div style="text-align: center; padding: 60px; color: var(--color-muted);">
+              All panels are hidden. Click 'Files', 'Editor', or 'Preview' above to display.
+            </div>
+          ` : `
+            <!-- 1. Sidebar Panel (Files List) -->
+            ${this.notesPanelSidebar ? `
+              <div class="notes-sidebar">
+                <div style="padding: 8px 12px; border-bottom: 1px solid var(--border-subtle); display: flex; justify-content: space-between; align-items: center;">
+                  <span style="font-size: 11px; font-weight: 600; color: var(--color-text-dim);">ENCRYPTED NOTES</span>
+                  <span class="subsystem-badge" style="font-size: 9px;">${notes.length}</span>
+                </div>
+                <div class="notes-list">
+                  ${notes.map(n => `
+                    <div class="note-item-card ${n.id === activeNote?.id ? 'active' : ''}" data-note-id="${n.id}">
+                      <div style="font-weight: 500; font-size: 13px; color: var(--color-text-bright);">${n.title}</div>
+                      <div style="font-size: 10px; color: var(--color-muted); margin-top: 2px;">${new Date(n.updatedAt).toLocaleDateString()}</div>
+                    </div>
+                  `).join('')}
+                </div>
               </div>
-            `
-              )
-              .join('')}
-          </div>
-        </div>
+            ` : ''}
 
-        <!-- Editor Pane -->
-        <div class="notes-editor-pane">
-          <div style="padding: 8px 12px; border-bottom: 1px solid var(--border-subtle); font-size: 11px; color: var(--color-muted); display: flex; justify-content: space-between;">
-            <span>EDITING: <strong>${activeNote?.title || ''}</strong></span>
-            <span>MARKDOWN (.MD)</span>
-          </div>
-          <textarea class="notes-textarea" id="notes-textarea-input">${activeNote?.content || ''}</textarea>
-        </div>
+            <!-- 2. Editor Pane -->
+            ${this.notesPanelEditor ? `
+              <div class="notes-editor-pane">
+                <div style="padding: 8px 12px; border-bottom: 1px solid var(--border-subtle); font-size: 11px; color: var(--color-muted); display: flex; justify-content: space-between; align-items: center;">
+                  <span>EDITING: <strong style="color: var(--color-text-bright);">${activeNote?.title || 'No note selected'}</strong></span>
+                  <span class="subsystem-badge" style="font-size: 9px;">AES-256 ENCRYPTED</span>
+                </div>
+                <textarea class="notes-textarea" id="notes-textarea-input" placeholder="Start writing encrypted Markdown...">${activeNote?.content || ''}</textarea>
+              </div>
+            ` : ''}
 
-        <!-- Live Preview Pane -->
-        <div class="notes-preview-pane" id="notes-preview-content">
-          ${renderedHtml}
+            <!-- 3. Live Preview Pane -->
+            ${this.notesPanelPreview ? `
+              <div class="notes-preview-pane" id="notes-preview-content">
+                ${renderedHtml || '<p style="color: var(--color-muted);">Empty note preview.</p>'}
+              </div>
+            ` : ''}
+          `}
         </div>
       </div>
     `;
@@ -577,23 +728,28 @@ export class SignalRadarHUD {
     `;
   }
 
-  // --- MODULE 4: CALENDAR MODULE ---
+  // --- MODULE 4: CALENDAR MODULE (WITH AGENDA & OFFLINE ALARMS) ---
   private renderCalendarModule(): string {
     const monthData = calendarEngine.getMonthData();
     const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const calendarCells: string[] = [];
+    const now = new Date();
+    const isCurrentMonth = now.getFullYear() === monthData.year && now.getMonth() === monthData.monthIndex;
+    const todayStr = `${now.getFullYear()}-${(now.getMonth() + 1).toString().padStart(2, '0')}-${now.getDate().toString().padStart(2, '0')}`;
 
     for (let i = 0; i < monthData.firstDayOfWeek; i++) {
       calendarCells.push(`<div class="calendar-cell" style="opacity: 0.2;"></div>`);
     }
 
     for (let day = 1; day <= monthData.daysInMonth; day++) {
-      const dateStr = `2026-10-${day.toString().padStart(2, '0')}`;
+      const monthNum = (monthData.monthIndex + 1).toString().padStart(2, '0');
+      const dateStr = `${monthData.year}-${monthNum}-${day.toString().padStart(2, '0')}`;
       const dayEvents = calendarEngine.getEventsForDate(dateStr);
-      const isToday = day === 7;
+      const isToday = isCurrentMonth && day === now.getDate();
+      const isSelected = this.selectedCalendarDate === dateStr;
 
       calendarCells.push(`
-        <div class="calendar-cell ${isToday ? 'today' : ''} ${dayEvents.length > 0 ? 'has-events' : ''}">
+        <div class="calendar-cell ${isToday ? 'today' : ''} ${isSelected ? 'selected-day' : ''} ${dayEvents.length > 0 ? 'has-events' : ''}" data-cal-date="${dateStr}" title="Click to view events on ${dateStr}">
           <div style="display: flex; justify-content: space-between; align-items: center;">
             <span class="day-number">${day}</span>
             ${dayEvents.length > 0 ? '<div class="event-dot"></div>' : ''}
@@ -607,19 +763,44 @@ export class SignalRadarHUD {
       `);
     }
 
+    // Filter events for Agenda list below
+    const allEvents = calendarEngine.getEvents();
+    let displayEvents: CalendarEventItem[] = [];
+
+    if (this.calendarFilter === 'SELECTED' && this.selectedCalendarDate) {
+      displayEvents = allEvents.filter(e => e.dateStr === this.selectedCalendarDate);
+    } else if (this.calendarFilter === 'UPCOMING') {
+      displayEvents = allEvents.filter(e => e.dateStr >= todayStr);
+    } else {
+      displayEvents = [...allEvents];
+    }
+
+    displayEvents.sort((a, b) => (a.dateStr + a.timeStr).localeCompare(b.dateStr + b.timeStr));
+
     return `
       <div class="calendar-container">
+        <!-- MONTH TOP BAR -->
         <div class="calendar-header">
-          <div>
-            <h4 style="font-size: 14px; color: var(--color-text-pure); margin: 0;">${monthData.monthName} ${monthData.year}</h4>
-            <span style="font-size: 11px; color: var(--color-muted);">Pure Local Timeline & Offline Alarms</span>
+          <div style="display: flex; align-items: center; gap: 12px;">
+            <div>
+              <h4 style="font-size: 14px; color: var(--color-text-pure); margin: 0;">${monthData.monthName} ${monthData.year}</h4>
+              <span style="font-size: 11px; color: var(--color-muted);">Pure Local Timeline & Offline Alarms</span>
+            </div>
+            <div style="display: flex; gap: 4px;">
+              <button class="minimal-btn secondary-btn" id="btn-cal-prev" style="height: 24px; width: 26px; padding: 0; font-size: 12px;">&lt;</button>
+              <button class="minimal-btn secondary-btn" id="btn-cal-today" style="height: 24px; padding: 0 8px; font-size: 10px;">Today</button>
+              <button class="minimal-btn secondary-btn" id="btn-cal-next" style="height: 24px; width: 26px; padding: 0; font-size: 12px;">&gt;</button>
+            </div>
           </div>
           <div style="display: flex; gap: 8px;">
-            <button class="minimal-btn primary-btn" id="btn-add-event-inline" style="height: 28px; padding: 0 10px; font-size: 11px; width: auto;">+ Schedule Event</button>
+            <button class="minimal-btn primary-btn" id="btn-toggle-scheduler" style="height: 28px; padding: 0 10px; font-size: 11px; width: auto;">
+              ${this.showEventScheduler ? '✕ Close Form' : '+ Schedule Event'}
+            </button>
           </div>
         </div>
 
-        <div style="display: flex; flex-direction: column; flex: 1;">
+        <!-- MONTH GRID -->
+        <div style="display: flex; flex-direction: column;">
           <div style="display: grid; grid-template-columns: repeat(7, 1fr); margin-bottom: 4px;">
             ${days.map((d) => `<div class="calendar-day-header">${d}</div>`).join('')}
           </div>
@@ -628,38 +809,144 @@ export class SignalRadarHUD {
           </div>
         </div>
 
-        <div style="background: var(--bg-deep); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 8px 12px; font-size: 11px; display: flex; justify-content: space-between; align-items: center;">
-          <span class="text-dim">Upcoming Offline Alarm:</span>
-          <span class="font-mono text-warning">Oct 07, 18:00 - Offline Air-Gap USB Snapshot Sync</span>
+        <!-- OPTIONAL EVENT SCHEDULER PANEL -->
+        ${this.showEventScheduler ? `
+          <div class="event-creator-panel">
+            <div style="font-size: 12px; font-weight: 600; color: var(--color-text-pure);">SCHEDULE ENCRYPTED EVENT & LOCAL ALARM</div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <input type="text" id="sched-title-input" class="minimal-input" placeholder="Event Title / Mission Code..." style="flex: 2; min-width: 200px; height: 30px; font-size: 12px;" />
+              <input type="date" id="sched-date-input" class="minimal-input" value="${this.selectedCalendarDate || todayStr}" style="flex: 1; min-width: 130px; height: 30px; font-size: 12px;" />
+              <input type="time" id="sched-time-input" class="minimal-input" value="12:00" style="width: 100px; height: 30px; font-size: 12px;" />
+              <select id="sched-cat-input" class="minimal-input" style="width: 130px; height: 30px; font-size: 12px; padding: 4px 8px;">
+                <option value="OPERATION">OPERATION</option>
+                <option value="AUDIT">AUDIT</option>
+                <option value="MAINTENANCE">MAINTENANCE</option>
+                <option value="PERSONAL">PERSONAL</option>
+              </select>
+              <button class="minimal-btn primary-btn" id="btn-save-event-form" style="height: 30px; padding: 0 14px; font-size: 12px; width: auto;">Save Event</button>
+            </div>
+          </div>
+        ` : ''}
+
+        <!-- DETAILED AGENDA & SCHEDULED EVENTS LIST BELOW CALENDAR -->
+        <div class="calendar-agenda-wrapper">
+          <div class="agenda-header-row">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <span style="font-weight: 600; font-size: 13px; color: var(--color-text-pure);">SCHEDULED EVENTS & TIMELINE</span>
+              <span class="subsystem-badge">${displayEvents.length} Event(s)</span>
+            </div>
+            <div style="display: flex; gap: 6px;">
+              <button class="agenda-filter-btn ${this.calendarFilter === 'ALL' ? 'active' : ''}" data-agenda-filter="ALL">
+                All Events (${allEvents.length})
+              </button>
+              <button class="agenda-filter-btn ${this.calendarFilter === 'SELECTED' ? 'active' : ''}" data-agenda-filter="SELECTED">
+                Selected Date ${this.selectedCalendarDate ? `(${this.selectedCalendarDate})` : ''}
+              </button>
+              <button class="agenda-filter-btn ${this.calendarFilter === 'UPCOMING' ? 'active' : ''}" data-agenda-filter="UPCOMING">
+                Upcoming
+              </button>
+            </div>
+          </div>
+
+          <div class="agenda-events-list">
+            ${displayEvents.length === 0 ? `
+              <div style="text-align: center; padding: 24px; color: var(--color-muted); font-size: 12px;">
+                No events found for this filter. Click any day on the calendar or '+ Schedule Event' above.
+              </div>
+            ` : displayEvents.map(evt => `
+              <div class="agenda-event-card">
+                <div class="agenda-left-group">
+                  <span class="agenda-time-pill">🕘 ${evt.timeStr}</span>
+                  <span class="font-mono text-muted" style="font-size: 11px;">📅 ${evt.dateStr}</span>
+                  <span class="agenda-category-badge agenda-cat-${evt.category.toLowerCase()}">${evt.category}</span>
+                  <span style="font-size: 13px; font-weight: 500; color: var(--color-text-bright);">${evt.title}</span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                  <button class="minimal-btn secondary-btn btn-test-alarm-event" data-event-title="${evt.title}" style="height: 24px; padding: 0 8px; font-size: 10px; color: var(--color-radar);" title="Simulate local offline alarm trigger">
+                    🔔 Test Alarm
+                  </button>
+                  <button class="minimal-btn secondary-btn btn-del-event" data-event-id="${evt.id}" style="height: 24px; width: 24px; padding: 0; font-size: 11px; color: var(--color-alert);" title="Delete event">
+                    🗑️
+                  </button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
         </div>
       </div>
     `;
   }
 
-  // --- MODULE 5: INFINITE CANVAS ---
+  // --- MODULE 5: INFINITE CANVAS (TLDR-GRADE WHITEBOARD) ---
   private renderCanvasModule(): string {
+    const activeTool = canvasEngine.getActiveTool();
+    const zoomPct = canvasEngine.getZoomPercent();
+
     return `
       <div class="canvas-module-wrapper">
-        <div class="canvas-floating-dock">
-          <button class="canvas-tool-btn active" data-tool="pen" title="Drawing Pen">✏️</button>
-          <button class="canvas-tool-btn" data-tool="rect" title="Rectangle">▭</button>
-          <button class="canvas-tool-btn" data-tool="circle" title="Circle">◯</button>
-          <button class="canvas-tool-btn" data-tool="arrow" title="Connector Arrow">➔</button>
-          <button class="canvas-tool-btn" data-tool="text" title="Text Card">T</button>
-          <button class="canvas-tool-btn" data-tool="laser" title="Live Laser Pointer">🔴</button>
+        <input type="file" id="canvas-tldr-input" accept=".tldr,.json" style="display: none;" />
 
+        <!-- TLDR-STYLE FLOATING CANVAS DOCK -->
+        <div class="canvas-floating-dock">
+          <!-- Selection & Hand tools -->
+          <button class="canvas-tool-btn ${activeTool === 'select' ? 'active' : ''}" data-tool="select" title="Select & Move (V)">↖️</button>
+          <button class="canvas-tool-btn ${activeTool === 'hand' ? 'active' : ''}" data-tool="hand" title="Hand / Pan Canvas (H)">✋</button>
+          <div class="canvas-dock-divider"></div>
+
+          <!-- Drawing & Shape tools -->
+          <button class="canvas-tool-btn ${activeTool === 'pen' ? 'active' : ''}" data-tool="pen" title="Drawing Pen (P)">✏️</button>
+          <button class="canvas-tool-btn ${activeTool === 'rect' ? 'active' : ''}" data-tool="rect" title="Rectangle (R)">▭</button>
+          <button class="canvas-tool-btn ${activeTool === 'circle' ? 'active' : ''}" data-tool="circle" title="Circle (O)">◯</button>
+          <button class="canvas-tool-btn ${activeTool === 'diamond' ? 'active' : ''}" data-tool="diamond" title="Diamond Decision (D)">◇</button>
+          <button class="canvas-tool-btn ${activeTool === 'arrow' ? 'active' : ''}" data-tool="arrow" title="Connector Arrow (A)">➔</button>
+          <button class="canvas-tool-btn ${activeTool === 'note' ? 'active' : ''}" data-tool="note" title="Sticky Note (S)">📝</button>
+          <button class="canvas-tool-btn ${activeTool === 'text' ? 'active' : ''}" data-tool="text" title="Text Card (T)">T</button>
+          <button class="canvas-tool-btn ${activeTool === 'laser' ? 'active' : ''}" data-tool="laser" title="Live Laser Pointer (L)">🔴</button>
+          <button class="canvas-tool-btn ${activeTool === 'eraser' ? 'active' : ''}" data-tool="eraser" title="Eraser (E)">🧹</button>
+          <div class="canvas-dock-divider"></div>
+
+          <!-- Colors -->
           <div class="canvas-color-picker">
-            <div class="color-dot active" data-color="#4ade80" style="background: #4ade80;" title="Emerald"></div>
-            <div class="color-dot" data-color="#60a5fa" style="background: #60a5fa;" title="Blue"></div>
+            <div class="color-dot active" data-color="#00ff9d" style="background: #00ff9d;" title="Emerald"></div>
+            <div class="color-dot" data-color="#00e5ff" style="background: #00e5ff;" title="Cyan"></div>
             <div class="color-dot" data-color="#fbbf24" style="background: #fbbf24;" title="Amber"></div>
             <div class="color-dot" data-color="#f87171" style="background: #f87171;" title="Red"></div>
+            <div class="color-dot" data-color="#c084fc" style="background: #c084fc;" title="Purple"></div>
             <div class="color-dot" data-color="#ffffff" style="background: #ffffff;" title="White"></div>
           </div>
+          <div class="canvas-dock-divider"></div>
 
-          <button class="minimal-btn secondary-btn" id="btn-clear-canvas" style="height: 24px; padding: 0 8px; font-size: 10px; margin-left: 6px;">Clear</button>
+          <!-- History Stack -->
+          <button class="canvas-tool-btn" id="btn-canvas-undo" title="Undo (Ctrl+Z)">↩️</button>
+          <button class="canvas-tool-btn" id="btn-canvas-redo" title="Redo (Ctrl+Y)">↪️</button>
+          <div class="canvas-dock-divider"></div>
+
+          <!-- Zoom controls -->
+          <button class="canvas-tool-btn" id="btn-canvas-zoom-out" title="Zoom Out (-)">-</button>
+          <span class="canvas-zoom-pill" id="canvas-zoom-label">${zoomPct}%</span>
+          <button class="canvas-tool-btn" id="btn-canvas-zoom-in" title="Zoom In (+)">+</button>
+          <button class="minimal-btn secondary-btn" id="btn-canvas-zoom-reset" style="height: 22px; padding: 0 6px; font-size: 10px;">100%</button>
+          <div class="canvas-dock-divider"></div>
+
+          <!-- File Import / Export -->
+          <button class="minimal-btn secondary-btn" id="btn-import-tldr" style="height: 24px; padding: 0 8px; font-size: 10px;" title="Import .tldr file">📥 .tldr</button>
+          <button class="minimal-btn secondary-btn" id="btn-export-tldr" style="height: 24px; padding: 0 8px; font-size: 10px;" title="Export native .tldr format">💾 .tldr</button>
+          <button class="minimal-btn secondary-btn" id="btn-export-png" style="height: 24px; padding: 0 8px; font-size: 10px;" title="Export PNG image">🖼️ PNG</button>
+          <button class="minimal-btn secondary-btn" id="btn-clear-canvas" style="height: 24px; padding: 0 8px; font-size: 10px; color: var(--color-alert);">Clear</button>
         </div>
 
+        <!-- INFINITE CANVAS ELEMENT -->
         <canvas id="infinite-whiteboard-canvas" class="infinite-canvas-element"></canvas>
+
+        <!-- BOTTOM STATUS BAR OVERLAY -->
+        <div class="canvas-status-bar">
+          <div class="canvas-status-pill">
+            Tool: <strong style="color: var(--color-secure); text-transform: uppercase;">${activeTool}</strong> | Elements: <strong>${canvasEngine.getElements().length}</strong>
+          </div>
+          <div class="canvas-status-pill">
+            Shortcuts: <strong>V</strong> Select • <strong>H</strong> Pan • <strong>P</strong> Pen • <strong>S</strong> Note • <strong>Del</strong> Delete • <strong>Ctrl+Z</strong> Undo
+          </div>
+        </div>
       </div>
     `;
   }
@@ -774,26 +1061,163 @@ export class SignalRadarHUD {
   private renderModalPreview(): string {
     if (!this.currentPreviewStream) return '';
 
+    const isImage = this.currentPreviewStream.mimeType.startsWith('image/');
+    const isText = this.currentPreviewStream.mimeType.startsWith('text/') || 
+                   this.currentPreviewStream.mimeType.includes('markdown') ||
+                   this.currentPreviewStream.mimeType.includes('json') ||
+                   this.currentPreviewStream.mimeType.includes('javascript') ||
+                   this.currentPreviewStream.mimeType.includes('typescript');
+
     return `
       <div class="vault-modal-overlay" id="preview-modal-overlay">
-        <div class="vault-modal-card">
+        <div class="vault-modal-card" style="max-width: 820px;">
           <div class="vault-modal-header">
             <div style="display: flex; align-items: center; gap: 8px;">
-              <span class="subsystem-badge">IN-MEMORY STREAM</span>
-              <span style="font-weight: 600; font-size: 13px;">${this.previewItemName}</span>
+              <span class="subsystem-badge">IN-MEMORY DECRYPTED</span>
+              <span style="font-weight: 600; font-size: 13px; color: var(--color-text-pure);">${this.previewItemName}</span>
+              <span class="font-mono text-muted" style="font-size: 10px;">(${this.currentPreviewStream.mimeType})</span>
             </div>
-            <button class="minimal-btn secondary-btn" id="btn-close-modal" style="height: 26px; padding: 0 8px; font-size: 11px;">✕ Close</button>
+            <div style="display: flex; gap: 6px;">
+              <button class="preview-action-btn" id="btn-download-preview-file" title="Download decrypted copy">
+                <span>⬇️ Decrypted Export</span>
+              </button>
+              ${isText ? `
+                <button class="preview-action-btn" id="btn-copy-preview-text" title="Copy text to clipboard">
+                  <span>📋 Copy</span>
+                </button>
+              ` : ''}
+              <button class="minimal-btn secondary-btn" id="btn-close-modal" style="height: 26px; padding: 0 10px; font-size: 11px;">✕ Close</button>
+            </div>
           </div>
-          <div class="vault-modal-body">
+          <div class="vault-modal-body" style="padding: 14px;">
             ${
-              this.currentPreviewStream.mimeType.startsWith('image/')
-                ? `<img src="${this.currentPreviewStream.objectUrl}" style="max-width: 100%; border-radius: var(--radius-sm);" />`
-                : `<pre style="white-space: pre-wrap; font-family: var(--font-mono);">${this.previewContentText}</pre>`
+              isImage
+                ? `
+                  <div class="preview-image-container">
+                    <img 
+                      src="${this.currentPreviewStream.objectUrl}" 
+                      class="preview-image-element" 
+                      id="preview-img-element"
+                      alt="${this.previewItemName}"
+                      onerror="this.style.display='none'; document.getElementById('preview-img-error').style.display='block';"
+                    />
+                    <div id="preview-img-error" style="display: none; text-align: center; padding: 24px; color: var(--color-alert);">
+                      ⚠️ Image encoding corrupted or unrecognized format.
+                    </div>
+                    <div style="margin-top: 10px; font-size: 11px; color: var(--color-text-dim); font-family: var(--font-mono);">
+                      Tactical Stream Active • Zero %TEMP% Leakage • Pure In-Memory Decryption
+                    </div>
+                  </div>
+                `
+                : (isText
+                    ? `<pre class="preview-code-element">${this.escapeHtml(this.previewContentText)}</pre>`
+                    : `
+                      <div style="text-align: center; padding: 40px; color: var(--color-muted);">
+                        <div style="font-size: 32px; margin-bottom: 8px;">📦</div>
+                        <div style="font-size: 13px; color: var(--color-text-bright);">Binary Payload (${this.currentPreviewStream.mimeType})</div>
+                        <p style="font-size: 11px; margin-top: 4px;">Click '⬇️ Decrypted Export' above to download this payload.</p>
+                      </div>
+                    `)
             }
           </div>
         </div>
       </div>
     `;
+  }
+
+  private escapeHtml(text: string): string {
+    return text
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  private async generateTacticalIntelImageBlob(): Promise<{ blob: Blob; buffer: ArrayBuffer }> {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1280;
+    canvas.height = 720;
+    const ctx = canvas.getContext('2d')!;
+
+    // Dark military tactical background
+    ctx.fillStyle = '#080d16';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Subtle tactical grid
+    ctx.strokeStyle = 'rgba(0, 229, 255, 0.08)';
+    ctx.lineWidth = 1;
+    for (let x = 0; x < canvas.width; x += 40) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, canvas.height);
+      ctx.stroke();
+    }
+    for (let y = 0; y < canvas.height; y += 40) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(canvas.width, y);
+      ctx.stroke();
+    }
+
+    // Concentric radar circles
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+    ctx.strokeStyle = 'rgba(0, 255, 157, 0.2)';
+    for (let r = 70; r <= 320; r += 60) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Crosshairs
+    ctx.strokeStyle = '#00ff9d';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(cx - 360, cy);
+    ctx.lineTo(cx + 360, cy);
+    ctx.moveTo(cx, cy - 320);
+    ctx.lineTo(cx, cy + 320);
+    ctx.stroke();
+
+    // Target lock box
+    ctx.strokeStyle = '#f87171';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(cx - 100, cy - 70, 200, 140);
+
+    // Corner brackets
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 3;
+    const b = 18;
+    // top-left
+    ctx.beginPath(); ctx.moveTo(cx - 120, cy - 90 + b); ctx.lineTo(cx - 120, cy - 90); ctx.lineTo(cx - 120 + b, cy - 90); ctx.stroke();
+    // top-right
+    ctx.beginPath(); ctx.moveTo(cx + 120 - b, cy - 90); ctx.lineTo(cx + 120, cy - 90); ctx.lineTo(cx + 120, cy - 90 + b); ctx.stroke();
+    // bottom-left
+    ctx.beginPath(); ctx.moveTo(cx - 120, cy + 90 - b); ctx.lineTo(cx - 120, cy + 90); ctx.lineTo(cx - 120 + b, cy + 90); ctx.stroke();
+    // bottom-right
+    ctx.beginPath(); ctx.moveTo(cx + 120 - b, cy + 90); ctx.lineTo(cx + 120, cy + 90); ctx.lineTo(cx + 120, cy + 90 - b); ctx.stroke();
+
+    // HUD Text Telemetry
+    ctx.fillStyle = '#00ff9d';
+    ctx.font = 'bold 16px monospace';
+    ctx.fillText('FIELD RECONNAISSANCE INTEL // CLASSIFIED', 40, 50);
+
+    ctx.fillStyle = '#60a5fa';
+    ctx.font = '13px monospace';
+    ctx.fillText('GEO: 34.0522 N, 118.2437 W  |  ALT: 12,450 FT  |  FOV: 65 DEG', 40, 78);
+    ctx.fillText('OPTICAL SENSOR: FLIR THERMAL / NIGHT OPTICS  |  TARGET LOCKED', 40, 100);
+    ctx.fillText('AIR-BRIDGE SYNC: AES-256-GCM LOCAL STREAM ENCRYPTED', 40, 122);
+
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = '12px monospace';
+    ctx.fillText(`TIMESTAMP: ${new Date().toISOString()}`, 40, canvas.height - 35);
+    ctx.fillText('VERIFICATION: SHA256-AUTHENTICATED', canvas.width - 340, canvas.height - 35);
+
+    return new Promise((resolve) => {
+      canvas.toBlob(async (blob) => {
+        const buffer = await blob!.arrayBuffer();
+        resolve({ blob: blob!, buffer });
+      }, 'image/jpeg', 0.95);
+    });
   }
 
   // --- EVENT ATTACHMENTS ---
@@ -1002,12 +1426,12 @@ export class SignalRadarHUD {
     });
 
     const btnCreateNote = document.getElementById('btn-create-note');
-    btnCreateNote?.addEventListener('click', async () => {
-      const noteTitle = prompt('Enter Encrypted Note Title:', 'Operation_Chronos.md');
-      if (!noteTitle) return;
-      const noteContent = prompt('Enter Confidential Content:', '# Classified Briefing\nAll signals contained within Air-Gap perimeter.');
-      if (!noteContent) return;
-      await this.createEncryptedTextItem(noteTitle, noteContent, 'text/markdown');
+    btnCreateNote?.addEventListener('click', () => {
+      this.showNewNoteModal = true;
+      this.render();
+      const modalInput = document.getElementById('input-modal-note-title') as HTMLInputElement;
+      modalInput?.focus();
+      modalInput?.select();
     });
 
     const btnExportBackup = document.getElementById('btn-export-backup');
@@ -1022,6 +1446,27 @@ export class SignalRadarHUD {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(downloadUrl);
+    });
+
+    const btnImportBackup = document.getElementById('btn-import-backup');
+    const backupFileInput = document.getElementById('backup-importer-input') as HTMLInputElement;
+    btnImportBackup?.addEventListener('click', () => backupFileInput?.click());
+    backupFileInput?.addEventListener('change', async (e) => {
+      const files = (e.target as HTMLInputElement).files;
+      if (!files || files.length === 0) return;
+      const text = await files[0].text();
+      try {
+        const res = await BackupPacker.importBackup(text);
+        alert(`Encrypted backup restored: ${res.itemCount} items imported successfully.`);
+        const session = authManager.getSession();
+        if (session.activeKeyBundle) {
+          await authManager.loadVaultData(session.activeKeyBundle.cryptoKey);
+        }
+        this.render();
+      } catch (err) {
+        alert(`Failed to restore backup: ${String(err)}`);
+      }
+      backupFileInput.value = '';
     });
 
     const viewButtons = document.querySelectorAll('.btn-preview-file');
@@ -1044,6 +1489,115 @@ export class SignalRadarHUD {
     });
 
     // Notes Attachments
+    const btnToggleSidebar = document.getElementById('btn-toggle-panel-sidebar');
+    btnToggleSidebar?.addEventListener('click', () => {
+      this.notesPanelSidebar = !this.notesPanelSidebar;
+      this.render();
+    });
+
+    const btnToggleEditor = document.getElementById('btn-toggle-panel-editor');
+    btnToggleEditor?.addEventListener('click', () => {
+      this.notesPanelEditor = !this.notesPanelEditor;
+      this.render();
+    });
+
+    const btnTogglePreview = document.getElementById('btn-toggle-panel-preview');
+    btnTogglePreview?.addEventListener('click', () => {
+      this.notesPanelPreview = !this.notesPanelPreview;
+      this.render();
+    });
+
+    // Notes Presets
+    document.getElementById('btn-preset-all3')?.addEventListener('click', () => {
+      this.notesPanelSidebar = true;
+      this.notesPanelEditor = true;
+      this.notesPanelPreview = true;
+      this.render();
+    });
+
+    document.getElementById('btn-preset-split')?.addEventListener('click', () => {
+      this.notesPanelSidebar = false;
+      this.notesPanelEditor = true;
+      this.notesPanelPreview = true;
+      this.render();
+    });
+
+    document.getElementById('btn-preset-editor')?.addEventListener('click', () => {
+      this.notesPanelSidebar = false;
+      this.notesPanelEditor = true;
+      this.notesPanelPreview = false;
+      this.render();
+    });
+
+    document.getElementById('btn-preset-preview')?.addEventListener('click', () => {
+      this.notesPanelSidebar = false;
+      this.notesPanelEditor = false;
+      this.notesPanelPreview = true;
+      this.render();
+    });
+
+    // Notes Markdown Format Toolbar
+    const formatButtons = document.querySelectorAll('.notes-format-btn');
+    formatButtons.forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        const format = (e.currentTarget as HTMLElement).getAttribute('data-format');
+        const textarea = document.getElementById('notes-textarea-input') as HTMLTextAreaElement;
+        if (!textarea || !format) return;
+
+        const start = textarea.selectionStart;
+        const end = textarea.selectionEnd;
+        const text = textarea.value;
+        const selected = text.substring(start, end);
+        let replacement = '';
+
+        switch (format) {
+          case 'bold':
+            replacement = `**${selected || 'bold text'}**`;
+            break;
+          case 'italic':
+            replacement = `*${selected || 'italic text'}*`;
+            break;
+          case 'h1':
+            replacement = `\n# ${selected || 'Heading 1'}\n`;
+            break;
+          case 'h2':
+            replacement = `\n## ${selected || 'Heading 2'}\n`;
+            break;
+          case 'list':
+            replacement = `\n- ${selected || 'List item'}\n`;
+            break;
+          case 'task':
+            replacement = `\n- [ ] ${selected || 'New task item'}\n`;
+            break;
+          case 'code':
+            replacement = `\`${selected || 'code'}\``;
+            break;
+          case 'link':
+            replacement = `[[${selected || 'Note Title'}]]`;
+            break;
+        }
+
+        const newContent = text.substring(0, start) + replacement + text.substring(end);
+        textarea.value = newContent;
+        notesEngine.updateActiveContent(newContent);
+        const previewEl = document.getElementById('notes-preview-content');
+        if (previewEl) previewEl.innerHTML = notesEngine.renderMarkdownToHtml(newContent);
+        textarea.focus();
+      });
+    });
+
+    const btnDeleteActiveNote = document.getElementById('btn-delete-active-note');
+    btnDeleteActiveNote?.addEventListener('click', async () => {
+      const active = notesEngine.getActiveNote();
+      if (!active) return;
+      if (confirm(`Shred and wipe encrypted note '${active.title}'?`)) {
+        notesEngine.deleteNote(active.id);
+        await authManager.saveVaultData();
+        this.showToast(`Shredded note '${active.title}'`, 'ALERT');
+        this.render();
+      }
+    });
+
     const noteCards = document.querySelectorAll('.note-item-card');
     noteCards.forEach((card) => {
       card.addEventListener('click', (e) => {
@@ -1056,10 +1610,12 @@ export class SignalRadarHUD {
     });
 
     const btnAddNoteInline = document.getElementById('btn-add-note-inline');
-    btnAddNoteInline?.addEventListener('click', () => {
+    btnAddNoteInline?.addEventListener('click', async () => {
       const title = prompt('Enter note title:', 'New Classified Note.md');
       if (title) {
         notesEngine.createNote(title);
+        await authManager.saveVaultData();
+        this.showToast(`Created encrypted note '${title}'`, 'SUCCESS');
         this.render();
       }
     });
@@ -1073,25 +1629,30 @@ export class SignalRadarHUD {
         previewEl.innerHTML = notesEngine.renderMarkdownToHtml(val);
       }
     });
+    notesTextarea?.addEventListener('change', async () => {
+      await authManager.saveVaultData();
+    });
 
     // Tasks Attachments
     const btnAddTask = document.getElementById('btn-add-task');
-    btnAddTask?.addEventListener('click', () => {
+    btnAddTask?.addEventListener('click', async () => {
       const input = document.getElementById('new-task-input') as HTMLInputElement;
       const select = document.getElementById('new-task-priority') as HTMLSelectElement;
       if (input && input.value.trim()) {
         taskManager.addTask(input.value.trim(), (select?.value as TaskPriority) || 'MEDIUM');
         input.value = '';
+        await authManager.saveVaultData();
         this.render();
       }
     });
 
     const taskCheckboxes = document.querySelectorAll('.task-checkbox');
     taskCheckboxes.forEach((chk) => {
-      chk.addEventListener('change', (e) => {
+      chk.addEventListener('change', async (e) => {
         const id = (e.currentTarget as HTMLElement).getAttribute('data-task-id');
         if (id) {
           taskManager.toggleTask(id);
+          await authManager.saveVaultData();
           this.render();
         }
       });
@@ -1099,24 +1660,105 @@ export class SignalRadarHUD {
 
     const taskDeleteBtns = document.querySelectorAll('.btn-delete-task');
     taskDeleteBtns.forEach((btn) => {
-      btn.addEventListener('click', (e) => {
+      btn.addEventListener('click', async (e) => {
         const id = (e.currentTarget as HTMLElement).getAttribute('data-task-id');
         if (id) {
           taskManager.deleteTask(id);
+          await authManager.saveVaultData();
           this.render();
         }
       });
     });
 
     // Calendar Attachments
-    const btnAddEventInline = document.getElementById('btn-add-event-inline');
-    btnAddEventInline?.addEventListener('click', () => {
-      const title = prompt('Enter event title:', 'Security Review Session');
-      if (!title) return;
-      const date = prompt('Enter event date (YYYY-MM-DD):', '2026-10-18');
-      if (!date) return;
-      calendarEngine.addEvent(title, date);
+    const btnCalPrev = document.getElementById('btn-cal-prev');
+    btnCalPrev?.addEventListener('click', () => {
+      calendarEngine.prevMonth();
       this.render();
+    });
+
+    const btnCalNext = document.getElementById('btn-cal-next');
+    btnCalNext?.addEventListener('click', () => {
+      calendarEngine.nextMonth();
+      this.render();
+    });
+
+    const btnCalToday = document.getElementById('btn-cal-today');
+    btnCalToday?.addEventListener('click', () => {
+      calendarEngine.goToToday();
+      this.render();
+    });
+
+    const btnToggleScheduler = document.getElementById('btn-toggle-scheduler');
+    btnToggleScheduler?.addEventListener('click', () => {
+      this.showEventScheduler = !this.showEventScheduler;
+      this.render();
+    });
+
+    const btnSaveEventForm = document.getElementById('btn-save-event-form');
+    btnSaveEventForm?.addEventListener('click', async () => {
+      const titleInput = document.getElementById('sched-title-input') as HTMLInputElement;
+      const dateInput = document.getElementById('sched-date-input') as HTMLInputElement;
+      const timeInput = document.getElementById('sched-time-input') as HTMLInputElement;
+      const catInput = document.getElementById('sched-cat-input') as HTMLSelectElement;
+
+      const title = titleInput?.value.trim() || 'Classified Operation';
+      const date = dateInput?.value || new Date().toISOString().split('T')[0];
+      const time = timeInput?.value || '12:00';
+      const cat = (catInput?.value as CalendarEventItem['category']) || 'OPERATION';
+
+      calendarEngine.addEvent(title, date, time, cat);
+      await authManager.saveVaultData();
+      this.showEventScheduler = false;
+      this.showToast(`Encrypted event scheduled: '${title}'`, 'SUCCESS');
+      this.render();
+    });
+
+    // Calendar Day Cell Clicks -> Filter Agenda
+    const calCells = document.querySelectorAll('.calendar-cell[data-cal-date]');
+    calCells.forEach((cell) => {
+      cell.addEventListener('click', (e) => {
+        const dateStr = (e.currentTarget as HTMLElement).getAttribute('data-cal-date');
+        if (dateStr) {
+          this.selectedCalendarDate = dateStr;
+          this.calendarFilter = 'SELECTED';
+          this.render();
+        }
+      });
+    });
+
+    // Calendar Agenda Filter Buttons
+    const agendaFilters = document.querySelectorAll('[data-agenda-filter]');
+    agendaFilters.forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        const filter = (e.currentTarget as HTMLElement).getAttribute('data-agenda-filter') as typeof this.calendarFilter;
+        if (filter) {
+          this.calendarFilter = filter;
+          this.render();
+        }
+      });
+    });
+
+    // Calendar Event Actions
+    const testAlarmBtns = document.querySelectorAll('.btn-test-alarm-event');
+    testAlarmBtns.forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        const title = (e.currentTarget as HTMLElement).getAttribute('data-event-title') || 'Event';
+        this.showToast(`🔔 OFFLINE ALARM: Scheduled event '${title}' triggered!`, 'ALERT');
+      });
+    });
+
+    const delEventBtns = document.querySelectorAll('.btn-del-event');
+    delEventBtns.forEach((btn) => {
+      btn.addEventListener('click', async (e) => {
+        const id = (e.currentTarget as HTMLElement).getAttribute('data-event-id');
+        if (id) {
+          calendarEngine.deleteEvent(id);
+          await authManager.saveVaultData();
+          this.showToast('Event removed from calendar timeline', 'INFO');
+          this.render();
+        }
+      });
     });
 
     // Canvas Attachments
@@ -1124,7 +1766,7 @@ export class SignalRadarHUD {
       const canvasEl = document.getElementById('infinite-whiteboard-canvas') as HTMLCanvasElement;
       if (canvasEl) canvasEngine.mount(canvasEl);
 
-      const toolBtns = document.querySelectorAll('.canvas-tool-btn');
+      const toolBtns = document.querySelectorAll('.canvas-tool-btn[data-tool]');
       toolBtns.forEach((btn) => {
         btn.addEventListener('click', (e) => {
           toolBtns.forEach((b) => b.classList.remove('active'));
@@ -1146,28 +1788,150 @@ export class SignalRadarHUD {
         });
       });
 
-      const btnClearCanvas = document.getElementById('btn-clear-canvas');
-      btnClearCanvas?.addEventListener('click', () => canvasEngine.clear());
+      // Undo / Redo
+      document.getElementById('btn-canvas-undo')?.addEventListener('click', () => {
+        canvasEngine.undo();
+      });
+      document.getElementById('btn-canvas-redo')?.addEventListener('click', () => {
+        canvasEngine.redo();
+      });
+
+      // Zoom
+      const updateZoomLabel = () => {
+        const lbl = document.getElementById('canvas-zoom-label');
+        if (lbl) lbl.textContent = `${canvasEngine.getZoomPercent()}%`;
+      };
+
+      document.getElementById('btn-canvas-zoom-in')?.addEventListener('click', () => {
+        canvasEngine.zoomIn();
+        updateZoomLabel();
+      });
+      document.getElementById('btn-canvas-zoom-out')?.addEventListener('click', () => {
+        canvasEngine.zoomOut();
+        updateZoomLabel();
+      });
+      document.getElementById('btn-canvas-zoom-reset')?.addEventListener('click', () => {
+        canvasEngine.resetZoom();
+        updateZoomLabel();
+      });
+
+      // Import .tldr
+      const tldrInput = document.getElementById('canvas-tldr-input') as HTMLInputElement;
+      document.getElementById('btn-import-tldr')?.addEventListener('click', () => {
+        tldrInput?.click();
+      });
+      tldrInput?.addEventListener('change', async (e) => {
+        const files = (e.target as HTMLInputElement).files;
+        if (!files || files.length === 0) return;
+        try {
+          const content = await files[0].text();
+          const ok = canvasEngine.importFromTldr(content);
+          if (ok) {
+            this.showToast('📥 Canvas diagram successfully restored from .tldr file!', 'SUCCESS');
+          } else {
+            this.showToast('Failed to parse .tldr file', 'ALERT');
+          }
+        } catch (err) {
+          this.showToast(`Import error: ${String(err)}`, 'ALERT');
+        }
+        tldrInput.value = '';
+      });
+
+      // Export .tldr
+      document.getElementById('btn-export-tldr')?.addEventListener('click', () => {
+        const jsonStr = canvasEngine.exportToTldr();
+        const blob = new Blob([jsonStr], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `Classified_Diagram_${new Date().toISOString().split('T')[0]}.tldr`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        this.showToast('💾 Diagram exported to native .tldr format!', 'SUCCESS');
+      });
+
+      // Export PNG
+      document.getElementById('btn-export-png')?.addEventListener('click', () => {
+        try {
+          const dataUrl = canvasEngine.exportToPng();
+          if (!dataUrl) {
+            this.showToast('Canvas not initialized', 'ALERT');
+            return;
+          }
+          const a = document.createElement('a');
+          a.href = dataUrl;
+          a.download = `Classified_Whiteboard_${new Date().toISOString().split('T')[0]}.png`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          this.showToast('🖼️ Canvas exported to high-resolution PNG image!', 'SUCCESS');
+        } catch (err) {
+          this.showToast(`PNG export error: ${String(err)}`, 'ALERT');
+        }
+      });
+
+      document.getElementById('btn-clear-canvas')?.addEventListener('click', () => {
+        if (confirm('Clear all diagram elements on this whiteboard?')) {
+          canvasEngine.clear();
+        }
+      });
     }
 
     // Air-Bridge Attachments
     const btnStartAirBridge = document.getElementById('btn-start-airbridge');
     btnStartAirBridge?.addEventListener('click', () => {
       airBridge.startSession();
+      this.showToast('🚀 Local Air-Bridge Gateway armed. Sentinel shifted to Tier 2 (Guarded LAN).', 'INFO');
       this.render();
     });
 
     const btnStopAirBridge = document.getElementById('btn-stop-airbridge');
     btnStopAirBridge?.addEventListener('click', () => {
       airBridge.stopSession();
+      this.showToast('🛑 Air-Bridge disengaged. Tier 1 Strict Air-Gap re-armed.', 'INFO');
       this.render();
     });
 
+    // Realistic Phone Upload Simulation (Generates Real Valid Tactical Reconnaissance Image!)
     const btnSimPhoneUpload = document.getElementById('btn-sim-phone-upload');
     btnSimPhoneUpload?.addEventListener('click', async () => {
-      const mockBytes = new Uint8Array(2.4 * 1024 * 1024);
-      mockBytes.fill(0x5a);
-      await p2pTransfer.receiveFromPhone('Field_Recon_Intel_2026.jpg', mockBytes.buffer, 'image/jpeg');
+      this.showToast('📲 Receiving incoming file from Mobile Air-Bridge stream...', 'INFO');
+      const { buffer } = await this.generateTacticalIntelImageBlob();
+      await p2pTransfer.receiveFromPhone('Field_Recon_Intel_2026.jpg', buffer, 'image/jpeg');
+      this.showToast('📥 Air-Bridge: Received "Field_Recon_Intel_2026.jpg" — Encrypted into Vault!', 'SUCCESS');
+      this.render();
+    });
+
+    // Modal Actions (Download & Copy)
+    const btnDownloadPreview = document.getElementById('btn-download-preview-file');
+    btnDownloadPreview?.addEventListener('click', () => {
+      if (!this.currentPreviewStream) return;
+      const a = document.createElement('a');
+      a.href = this.currentPreviewStream.objectUrl;
+      a.download = this.previewItemName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      this.showToast(`⬇️ Decrypted file '${this.previewItemName}' exported to downloads`, 'SUCCESS');
+    });
+
+    const btnCopyPreviewText = document.getElementById('btn-copy-preview-text');
+    btnCopyPreviewText?.addEventListener('click', async () => {
+      if (!this.previewContentText) return;
+      try {
+        await navigator.clipboard.writeText(this.previewContentText);
+        this.showToast('📋 Decrypted content copied to clipboard!', 'SUCCESS');
+      } catch {
+        this.showToast('Clipboard copy restricted by browser security', 'ALERT');
+      }
+    });
+
+    // Toast Close Button
+    document.getElementById('btn-close-toast')?.addEventListener('click', () => {
+      this.toastMessage = null;
+      if (this.toastTimeoutId) window.clearTimeout(this.toastTimeoutId);
       this.render();
     });
 
@@ -1345,6 +2109,10 @@ export class SignalRadarHUD {
       if (this.preAuthView === 'logs') this.render();
     });
 
+    airBridge.onNotification((msg, type) => {
+      this.showToast(msg, type);
+    });
+
     airBridge.subscribe(() => {
       if (this.activeModule === 'airbridge') {
         const timerLabel = document.getElementById('airbridge-timer-label');
@@ -1360,7 +2128,9 @@ export class SignalRadarHUD {
     });
 
     p2pTransfer.subscribe(() => {
-      if (this.activeModule === 'airbridge') this.render();
+      if (this.activeModule === 'airbridge' || this.activeModule === 'files') {
+        this.render();
+      }
     });
   }
 }

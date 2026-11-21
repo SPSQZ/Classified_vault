@@ -50,8 +50,8 @@ export class CalendarEngine {
     }
   ];
 
-  private currentYear: number = 2026;
-  private currentMonth: number = 9; // 0-indexed: 9 = October
+  private currentYear: number = new Date().getFullYear();
+  private currentMonth: number = new Date().getMonth();
   private listeners: Array<() => void> = [];
 
   constructor() {
@@ -60,6 +60,35 @@ export class CalendarEngine {
 
   public getEvents(): CalendarEventItem[] {
     return [...this.events];
+  }
+
+  public setEvents(events: CalendarEventItem[]): void {
+    this.events = [...events];
+    this.notify();
+  }
+
+  public nextMonth(): void {
+    this.currentMonth++;
+    if (this.currentMonth > 11) {
+      this.currentMonth = 0;
+      this.currentYear++;
+    }
+    this.notify();
+  }
+
+  public prevMonth(): void {
+    this.currentMonth--;
+    if (this.currentMonth < 0) {
+      this.currentMonth = 11;
+      this.currentYear--;
+    }
+    this.notify();
+  }
+
+  public goToToday(): void {
+    this.currentYear = new Date().getFullYear();
+    this.currentMonth = new Date().getMonth();
+    this.notify();
   }
 
   public getEventsForDate(dateStr: string): CalendarEventItem[] {
