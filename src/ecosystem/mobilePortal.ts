@@ -128,15 +128,23 @@ export class MobileAirBridgePortal {
         </div>
 
         ${this.status === 'CONNECTED' ? `
-          <!-- File Upload Zone -->
-          <div style="background: #141a29; border: 2px dashed #00e5ff; border-radius: 16px; padding: 28px 16px; text-align: center; margin-bottom: 20px; cursor: pointer; transition: all 0.2s;" id="mobile-drop-zone">
+          <!-- File & Camera Upload Zone -->
+          <div style="background: #141a29; border: 2px dashed #00e5ff; border-radius: 16px; padding: 24px 16px; text-align: center; margin-bottom: 20px; transition: all 0.2s;">
             <input type="file" id="mobile-file-input" multiple accept="image/*,video/*,application/pdf,text/*" style="display: none;" />
-            <div style="font-size: 40px; margin-bottom: 12px;">📸</div>
-            <div style="font-size: 15px; font-weight: 600; color: #ffffff; margin-bottom: 4px;">Tap to Send Photos or Files</div>
-            <p style="font-size: 11px; color: #9ca3af; margin: 0;">Transmits directly over local Wi-Fi with AES-256-GCM encryption</p>
-            <button style="margin-top: 14px; background: #00ff9d; color: #080c14; border: none; border-radius: 8px; padding: 10px 20px; font-size: 13px; font-weight: 600; cursor: pointer;">
-              Select From Phone
-            </button>
+            <input type="file" id="mobile-camera-input" accept="image/*" capture="environment" style="display: none;" />
+            
+            <div style="font-size: 38px; margin-bottom: 8px;">📡</div>
+            <div style="font-size: 15px; font-weight: 600; color: #ffffff; margin-bottom: 4px;">Local Field Transmission</div>
+            <p style="font-size: 11px; color: #9ca3af; margin: 0 0 16px 0;">Streams encrypted chunks straight to PC over local Wi-Fi</p>
+            
+            <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
+              <button id="btn-open-camera" style="background: #00e5ff; color: #080c14; border: none; border-radius: 8px; padding: 11px 18px; font-size: 13px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
+                <span>📸 Open Camera</span>
+              </button>
+              <button id="btn-open-gallery" style="background: #00ff9d; color: #080c14; border: none; border-radius: 8px; padding: 11px 18px; font-size: 13px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
+                <span>📁 Select Files</span>
+              </button>
+            </div>
           </div>
 
           <!-- Quick Secure Text Note -->
@@ -183,20 +191,26 @@ export class MobileAirBridgePortal {
   }
 
   private attachEvents(): void {
-    const dropZone = document.getElementById('mobile-drop-zone');
     const fileInput = document.getElementById('mobile-file-input') as HTMLInputElement;
+    const cameraInput = document.getElementById('mobile-camera-input') as HTMLInputElement;
+    const btnCamera = document.getElementById('btn-open-camera');
+    const btnGallery = document.getElementById('btn-open-gallery');
 
-    dropZone?.addEventListener('click', () => fileInput?.click());
+    btnCamera?.addEventListener('click', () => cameraInput?.click());
+    btnGallery?.addEventListener('click', () => fileInput?.click());
 
-    fileInput?.addEventListener('change', async (e) => {
-      const files = (e.target as HTMLInputElement).files;
+    const handleFileSelection = async (input: HTMLInputElement) => {
+      const files = input.files;
       if (!files || files.length === 0) return;
 
       for (let i = 0; i < files.length; i++) {
         await this.uploadFile(files[i]);
       }
-      fileInput.value = '';
-    });
+      input.value = '';
+    };
+
+    fileInput?.addEventListener('change', () => handleFileSelection(fileInput));
+    cameraInput?.addEventListener('change', () => handleFileSelection(cameraInput));
 
     const btnMemo = document.getElementById('btn-send-mobile-memo');
     btnMemo?.addEventListener('click', async () => {

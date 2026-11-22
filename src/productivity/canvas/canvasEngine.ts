@@ -64,6 +64,8 @@ export class CanvasEngine {
   private activeTool: CanvasTool = 'select';
   private activeColor: string = '#00ff9d'; // Emerald
   private lineWidth: number = 2;
+  private gridTheme: 'dots' | 'grid' | 'plain' = 'dots';
+  private canvasBgColor: string = '#070b12';
   private isDrawing: boolean = false;
   private isPanning: boolean = false;
   private panStart: { x: number; y: number } = { x: 0, y: 0 };
@@ -84,6 +86,7 @@ export class CanvasEngine {
   // Laser Pointer trail buffer
   private laserTrail: LaserPoint[] = [];
   private animFrameId: number = 0;
+  private resizeObserver: ResizeObserver | null = null;
   private listeners: Array<() => void> = [];
 
   constructor() {
@@ -107,7 +110,9 @@ export class CanvasEngine {
         id: 'el-2',
         type: 'text',
         x: 145,
-        y: 142,
+        y: 125,
+        width: 160,
+        height: 22,
         text: 'PRE-AUTH SENTINEL',
         color: '#00e5ff',
         lineWidth: 1
@@ -136,9 +141,11 @@ export class CanvasEngine {
       {
         id: 'el-5',
         type: 'text',
-        x: 448,
-        y: 140,
-        text: 'AIR-GAP OK?',
+        x: 452,
+        y: 125,
+        width: 85,
+        height: 22,
+        text: 'HMAC VALID?',
         color: '#fbbf24',
         lineWidth: 1
       },
@@ -171,6 +178,15 @@ export class CanvasEngine {
   public mount(canvasElement: HTMLCanvasElement): void {
     this.canvas = canvasElement;
     this.ctx = canvasElement.getContext('2d');
+
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+    }
+    this.resizeObserver = new ResizeObserver(() => {
+      this.resize();
+    });
+    this.resizeObserver.observe(canvasElement);
+
     this.resize();
     this.attachEvents();
     this.startRenderLoop();
@@ -179,7 +195,16 @@ export class CanvasEngine {
   public unmount(): void {
     if (this.animFrameId) {
       cancelAnimationFrame(this.animFrameId);
+      this.animFrameId = 0;
     }
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+      this.resizeObserver = null;
+    }
+    const inline = document.getElementById('canvas-inline-editor');
+    if (inline) inline.remove();
+    this.canvas = null;
+    this.ctx = null;
   }
 
   public getElements(): CanvasElement[] {
@@ -204,6 +229,10 @@ export class CanvasEngine {
     return this.activeTool;
   }
 
+  public getActiveColor(): string {
+    return this.activeColor;
+  }
+
   public setColor(color: string): void {
     this.activeColor = color;
     if (this.selectedElementId) {
@@ -213,6 +242,41 @@ export class CanvasEngine {
         this.saveSnapshot();
       }
     }
+    this.notify();
+  }
+
+  public getLineWidth(): number {
+    return this.lineWidth;
+  }
+
+  public setLineWidth(w: number): void {
+    this.lineWidth = w;
+    if (this.selectedElementId) {
+      const el = this.elements.find(e => e.id === this.selectedElementId);
+      if (el) {
+        el.lineWidth = w;
+        this.saveSnapshot();
+      }
+    }
+    this.notify();
+  }
+
+  public getGridTheme(): 'dots' | 'grid' | 'plain' {
+    return this.gridTheme;
+  }
+
+  public setGridTheme(theme: 'dots' | 'grid' | 'plain'): void {
+    this.gridTheme = theme;
+    this.notify();
+  }
+
+  public getBgColor(): string {
+    return this.canvasBgColor;
+  }
+
+  public setBgColor(color: string): void {
+    this.canvasBgColor = color;
+    this.notify();
   }
 
   public getZoomPercent(): number {
@@ -311,18 +375,112 @@ export class CanvasEngine {
     return false;
   }
 
-  public exportToPng(): string | null {
-    if (!this.canvas) return null;
-    return this.canvas.toDataURL('image/png');
+  public showInlineInput(x: number, y: number, isNote: boolean, existingEl?: CanvasElement): void {
+    if (!this.canvas) return;
+    const existing = document.getElementById('canvas-inline-editor');
+    if (existing) existing.remove();
+
+    const rect = this.canvas.getBoundingClientRect();
+    const screenX = rect.left + this.panX + x * this.scale;
+    const screenY = rect.top + this.panY + y * this.scale;
+
+    const editor = document.createElement(isNote ? 'textarea' : 'input');
+    editor.id = 'canvas-inline-editor';
+    editor.value = existingEl?.text || '';
+    editor.placeholder = isNote ? 'Confidential Note...' : 'Text label...';
+
+    editor.style.position = 'fixed';
+    editor.style.left = `${Math.round(screenX)}px`;
+    editor.style.top = `${Math.round(screenY)}px`;
+    editor.style.zIndex = '1000';
+    editor.style.fontFamily = '"JetBrains Mono", monospace';
+    editor.style.fontSize = `${Math.max(12, 13 * this.scale)}px`;
+    editor.style.outline = 'none';
+
+    if (isNote) {
+      editor.style.width = `${Math.round(Math.max(180, (existingEl?.width || 180) * this.scale))}px`;
+      editor.style.height = `${Math.round(Math.max(110, (existingEl?.height || 110) * this.scale))}px`;
+      editor.style.background = '#181e18';
+      editor.style.border = '1px solid #00ff9d';
+      editor.style.color = '#ffffff';
+      editor.style.padding = '8px';
+      editor.style.borderRadius = '6px';
+      editor.style.resize = 'none';
+      editor.style.boxShadow = '0 6px 24px rgba(0,0,0,0.7)';
+    } else {
+      editor.style.minWidth = '140px';
+      editor.style.background = 'rgba(10, 15, 23, 0.95)';
+      editor.style.border = `1px solid ${this.activeColor}`;
+      editor.style.color = this.activeColor;
+      editor.style.padding = '4px 8px';
+      editor.style.borderRadius = '4px';
+      editor.style.boxShadow = '0 4px 16px rgba(0,0,0,0.6)';
+    }
+
+    let committed = false;
+    const commit = () => {
+      if (committed) return;
+      committed = true;
+      const text = (editor as HTMLInputElement).value.trim();
+      editor.remove();
+      if (text) {
+        if (existingEl) {
+          existingEl.text = text;
+          if (!isNote) {
+            existingEl.width = Math.max(50, text.length * 8.5);
+          }
+        } else {
+          const newEl: CanvasElement = {
+            id: `elem-${Date.now().toString(36)}`,
+            type: isNote ? 'note' : 'text',
+            x,
+            y,
+            text,
+            color: this.activeColor,
+            fillColor: isNote ? 'rgba(0, 255, 157, 0.08)' : undefined,
+            width: isNote ? 180 : Math.max(50, text.length * 8.5),
+            height: isNote ? 110 : 22,
+            lineWidth: this.lineWidth
+          };
+          this.elements.push(newEl);
+          this.selectedElementId = newEl.id;
+        }
+        this.saveSnapshot();
+        this.notify();
+      }
+    };
+
+    editor.addEventListener('keydown', (e: Event) => {
+      const ke = e as KeyboardEvent;
+      if (ke.key === 'Escape') {
+        committed = true;
+        editor.remove();
+      } else if (ke.key === 'Enter' && (!isNote || ke.ctrlKey || ke.metaKey)) {
+        e.preventDefault();
+        commit();
+      }
+    });
+
+    editor.addEventListener('blur', () => {
+      commit();
+    });
+
+    document.body.appendChild(editor);
+    setTimeout(() => {
+      editor.focus();
+      if (existingEl?.text) (editor as HTMLInputElement).select();
+    }, 20);
   }
 
   private resize(): void {
     if (!this.canvas) return;
     const rect = this.canvas.getBoundingClientRect();
-    this.canvas.width = rect.width * window.devicePixelRatio;
-    this.canvas.height = rect.height * window.devicePixelRatio;
-    if (this.ctx) {
-      this.ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.round(rect.width * dpr);
+    const h = Math.round(rect.height * dpr);
+    if (this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas.width = w;
+      this.canvas.height = h;
     }
   }
 
@@ -350,11 +508,23 @@ export class CanvasEngine {
             if (handle) {
               this.activeResizeCorner = handle;
               this.dragStartPos = { x: pos.x, y: pos.y };
+              const rawX = selectedEl.x ?? 0;
+              const rawY = selectedEl.y ?? 0;
+              const rawW = selectedEl.width ?? 0;
+              const rawH = selectedEl.height ?? 0;
+              const normX = Math.min(rawX, rawX + rawW);
+              const normY = Math.min(rawY, rawY + rawH);
+              const normW = Math.abs(rawW);
+              const normH = Math.abs(rawH);
+              selectedEl.x = normX;
+              selectedEl.y = normY;
+              selectedEl.width = normW;
+              selectedEl.height = normH;
               this.resizeStartBounds = {
-                x: selectedEl.x ?? 0,
-                y: selectedEl.y ?? 0,
-                width: selectedEl.width ?? 0,
-                height: selectedEl.height ?? 0
+                x: normX,
+                y: normY,
+                width: normW,
+                height: normH
               };
               return;
             }
@@ -385,44 +555,15 @@ export class CanvasEngine {
         return;
       }
 
-      // Tool: Sticky Note
+      // Tool: Sticky Note (Zero Browser Popups)
       if (this.activeTool === 'note') {
-        const text = prompt('Enter note content:', 'Confidential Milestone\n- Complete air-gap audit');
-        if (text) {
-          this.elements.push({
-            id: `elem-${Date.now().toString(36)}`,
-            type: 'note',
-            x: pos.x,
-            y: pos.y,
-            width: 180,
-            height: 110,
-            text,
-            color: this.activeColor,
-            fillColor: 'rgba(0, 255, 157, 0.08)',
-            lineWidth: this.lineWidth
-          });
-          this.saveSnapshot();
-          this.notify();
-        }
+        this.showInlineInput(pos.x, pos.y, true);
         return;
       }
 
-      // Tool: Text Label
+      // Tool: Text Label (Zero Browser Popups)
       if (this.activeTool === 'text') {
-        const text = prompt('Enter text label:', 'Classified Node');
-        if (text) {
-          this.elements.push({
-            id: `elem-${Date.now().toString(36)}`,
-            type: 'text',
-            x: pos.x,
-            y: pos.y,
-            text,
-            color: this.activeColor,
-            lineWidth: 1
-          });
-          this.saveSnapshot();
-          this.notify();
-        }
+        this.showInlineInput(pos.x, pos.y, false);
         return;
       }
 
@@ -568,6 +709,19 @@ export class CanvasEngine {
       }
 
       if (this.isDrawing && this.currentElement) {
+        if (this.currentElement.type === 'pen' && this.currentElement.points && this.currentElement.points.length > 0) {
+          let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+          for (const p of this.currentElement.points) {
+            minX = Math.min(minX, p.x);
+            maxX = Math.max(maxX, p.x);
+            minY = Math.min(minY, p.y);
+            maxY = Math.max(maxY, p.y);
+          }
+          this.currentElement.x = minX;
+          this.currentElement.y = minY;
+          this.currentElement.width = Math.max(10, maxX - minX);
+          this.currentElement.height = Math.max(10, maxY - minY);
+        }
         this.elements.push(this.currentElement);
         this.currentElement = null;
         this.saveSnapshot();
@@ -578,6 +732,15 @@ export class CanvasEngine {
 
     this.canvas.addEventListener('mouseup', finish);
     this.canvas.addEventListener('mouseleave', finish);
+
+    // Double-click to edit existing text or sticky note
+    this.canvas.addEventListener('dblclick', (e) => {
+      const pos = this.getCanvasPos(e);
+      const clicked = this.hitTest(pos.x, pos.y);
+      if (clicked && (clicked.type === 'note' || clicked.type === 'text')) {
+        this.showInlineInput(clicked.x || 0, clicked.y || 0, clicked.type === 'note', clicked);
+      }
+    });
 
     // Mouse Wheel Zoom
     this.canvas.addEventListener('wheel', (e) => {
@@ -615,14 +778,22 @@ export class CanvasEngine {
     // Traverse reverse order (top elements first)
     for (let i = this.elements.length - 1; i >= 0; i--) {
       const el = this.elements[i];
-      if (el.x !== undefined && el.y !== undefined && el.width !== undefined && el.height !== undefined) {
-        const minX = Math.min(el.x, el.x + el.width);
-        const maxX = Math.max(el.x, el.x + el.width);
-        const minY = Math.min(el.y, el.y + el.height);
-        const maxY = Math.max(el.y, el.y + el.height);
+      if (el.x !== undefined && el.y !== undefined) {
+        let w = el.width;
+        let h = el.height;
+        if (el.type === 'text') {
+          w = w ?? (el.text ? Math.max(50, el.text.length * 8.5) : 60);
+          h = h ?? 22;
+        }
+        if (w !== undefined && h !== undefined) {
+          const minX = Math.min(el.x, el.x + w);
+          const maxX = Math.max(el.x, el.x + w);
+          const minY = Math.min(el.y, el.y + h);
+          const maxY = Math.max(el.y, el.y + h);
 
-        if (x >= minX - 10 && x <= maxX + 10 && y >= minY - 10 && y <= maxY + 10) {
-          return el;
+          if (x >= minX - 10 && x <= maxX + 10 && y >= minY - 10 && y <= maxY + 10) {
+            return el;
+          }
         }
       }
     }
@@ -646,18 +817,27 @@ export class CanvasEngine {
   private render(): void {
     if (!this.canvas || !this.ctx) return;
     const ctx = this.ctx;
+    const dpr = window.devicePixelRatio || 1;
+    const rect = this.canvas.getBoundingClientRect();
 
-    const width = this.canvas.width / window.devicePixelRatio;
-    const height = this.canvas.height / window.devicePixelRatio;
+    // Ensure backing store dimensions match rect * dpr
+    const expectedW = Math.round(rect.width * dpr);
+    const expectedH = Math.round(rect.height * dpr);
+    if (this.canvas.width !== expectedW || this.canvas.height !== expectedH) {
+      this.canvas.width = expectedW;
+      this.canvas.height = expectedH;
+    }
 
-    ctx.clearRect(0, 0, width, height);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = this.canvasBgColor;
+    ctx.fillRect(0, 0, rect.width, rect.height);
 
     ctx.save();
     ctx.translate(this.panX, this.panY);
     ctx.scale(this.scale, this.scale);
 
-    // Draw subtle grid dots
-    this.renderGrid(ctx, width, height);
+    // Draw grid according to active theme
+    this.renderGrid(ctx, rect.width, rect.height);
 
     // Draw saved elements
     for (const el of this.elements) {
@@ -682,17 +862,40 @@ export class CanvasEngine {
   }
 
   private renderGrid(ctx: CanvasRenderingContext2D, width: number, height: number): void {
+    if (this.gridTheme === 'plain') return;
+
+    const isLightBg = this.canvasBgColor.toLowerCase().startsWith('#f') || 
+                      this.canvasBgColor.toLowerCase().startsWith('#e') ||
+                      this.canvasBgColor.toLowerCase().startsWith('#d');
+    const dotColor = isLightBg ? 'rgba(0, 0, 0, 0.14)' : 'rgba(255, 255, 255, 0.06)';
+    const gridLineColor = isLightBg ? 'rgba(0, 0, 0, 0.08)' : 'rgba(255, 255, 255, 0.04)';
+
     const gridSize = 40;
     const startX = Math.floor(-this.panX / this.scale / gridSize) * gridSize - gridSize;
     const endX = startX + width / this.scale + gridSize * 2;
     const startY = Math.floor(-this.panY / this.scale / gridSize) * gridSize - gridSize;
     const endY = startY + height / this.scale + gridSize * 2;
 
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
-    for (let x = startX; x < endX; x += gridSize) {
-      for (let y = startY; y < endY; y += gridSize) {
-        ctx.fillRect(x, y, 2, 2);
+    if (this.gridTheme === 'dots') {
+      ctx.fillStyle = dotColor;
+      for (let x = startX; x < endX; x += gridSize) {
+        for (let y = startY; y < endY; y += gridSize) {
+          ctx.fillRect(x, y, 2, 2);
+        }
       }
+    } else if (this.gridTheme === 'grid') {
+      ctx.strokeStyle = gridLineColor;
+      ctx.lineWidth = 1 / this.scale;
+      ctx.beginPath();
+      for (let x = startX; x < endX; x += gridSize) {
+        ctx.moveTo(x, startY);
+        ctx.lineTo(x, endY);
+      }
+      for (let y = startY; y < endY; y += gridSize) {
+        ctx.moveTo(startX, y);
+        ctx.lineTo(endX, y);
+      }
+      ctx.stroke();
     }
   }
 
@@ -773,53 +976,70 @@ export class CanvasEngine {
     }
     // 7. Text Label
     else if (el.type === 'text' && el.x !== undefined && el.y !== undefined && el.text) {
+      ctx.save();
+      ctx.textBaseline = 'top';
       ctx.font = '13px "JetBrains Mono", monospace';
       ctx.fillStyle = el.color;
       ctx.fillText(el.text, el.x, el.y);
+      ctx.restore();
     }
   }
 
   private getHandleAtPos(pos: { x: number; y: number }, el: CanvasElement): 'nw' | 'ne' | 'se' | 'sw' | null {
-    if (el.x === undefined || el.y === undefined || el.width === undefined || el.height === undefined) return null;
-    const minX = Math.min(el.x, el.x + el.width);
-    const minY = Math.min(el.y, el.y + el.height);
-    const w = Math.abs(el.width);
-    const h = Math.abs(el.height);
+    if (el.x === undefined || el.y === undefined) return null;
+    let w = el.width;
+    let h = el.height;
+    if (el.type === 'text') {
+      w = w ?? (el.text ? Math.max(50, el.text.length * 8.5) : 60);
+      h = h ?? 22;
+    }
+    if (w === undefined || h === undefined) return null;
+    const minX = Math.min(el.x, el.x + w);
+    const minY = Math.min(el.y, el.y + h);
+    const absW = Math.abs(w);
+    const absH = Math.abs(h);
 
-    const hitRadius = 12;
+    const hitRadius = Math.max(12, 14 / this.scale);
     // nw corner
     if (Math.abs(pos.x - (minX - 6)) <= hitRadius && Math.abs(pos.y - (minY - 6)) <= hitRadius) return 'nw';
     // ne corner
-    if (Math.abs(pos.x - (minX + w + 6)) <= hitRadius && Math.abs(pos.y - (minY - 6)) <= hitRadius) return 'ne';
+    if (Math.abs(pos.x - (minX + absW + 6)) <= hitRadius && Math.abs(pos.y - (minY - 6)) <= hitRadius) return 'ne';
     // se corner
-    if (Math.abs(pos.x - (minX + w + 6)) <= hitRadius && Math.abs(pos.y - (minY + h + 6)) <= hitRadius) return 'se';
+    if (Math.abs(pos.x - (minX + absW + 6)) <= hitRadius && Math.abs(pos.y - (minY + absH + 6)) <= hitRadius) return 'se';
     // sw corner
-    if (Math.abs(pos.x - (minX - 6)) <= hitRadius && Math.abs(pos.y - (minY + h + 6)) <= hitRadius) return 'sw';
+    if (Math.abs(pos.x - (minX - 6)) <= hitRadius && Math.abs(pos.y - (minY + absH + 6)) <= hitRadius) return 'sw';
 
     return null;
   }
 
   private drawSelectionBox(ctx: CanvasRenderingContext2D, el: CanvasElement): void {
-    if (el.x === undefined || el.y === undefined || el.width === undefined || el.height === undefined) return;
-    const minX = Math.min(el.x, el.x + el.width);
-    const minY = Math.min(el.y, el.y + el.height);
-    const w = Math.abs(el.width);
-    const h = Math.abs(el.height);
+    if (el.x === undefined || el.y === undefined) return;
+    let w = el.width;
+    let h = el.height;
+    if (el.type === 'text') {
+      w = w ?? (el.text ? Math.max(50, el.text.length * 8.5) : 60);
+      h = h ?? 22;
+    }
+    if (w === undefined || h === undefined) return;
+    const minX = Math.min(el.x, el.x + w);
+    const minY = Math.min(el.y, el.y + h);
+    const absW = Math.abs(w);
+    const absH = Math.abs(h);
 
     ctx.save();
     ctx.strokeStyle = '#00e5ff';
     ctx.lineWidth = 1.5;
     ctx.setLineDash([4, 4]);
-    ctx.strokeRect(minX - 6, minY - 6, w + 12, h + 12);
+    ctx.strokeRect(minX - 6, minY - 6, absW + 12, absH + 12);
 
     // 4 Corner resize handles (8x8 squares centered on box corners)
     ctx.setLineDash([]);
     const handleSize = 8;
     const corners = [
       { x: minX - 6, y: minY - 6 },
-      { x: minX + w + 6, y: minY - 6 },
-      { x: minX + w + 6, y: minY + h + 6 },
-      { x: minX - 6, y: minY + h + 6 }
+      { x: minX + absW + 6, y: minY - 6 },
+      { x: minX + absW + 6, y: minY + absH + 6 },
+      { x: minX - 6, y: minY + absH + 6 }
     ];
 
     corners.forEach(c => {
@@ -837,23 +1057,34 @@ export class CanvasEngine {
     const now = performance.now();
     const maxAgeMs = 800;
     this.laserTrail = this.laserTrail.filter(p => now - p.timestamp < maxAgeMs);
-    if (this.laserTrail.length < 2) return;
+    if (this.laserTrail.length === 0) return;
 
-    for (let i = 1; i < this.laserTrail.length; i++) {
-      const p1 = this.laserTrail[i - 1];
-      const p2 = this.laserTrail[i];
-      const age = now - p2.timestamp;
-      const alpha = Math.max(0, 1 - age / maxAgeMs);
+    if (this.laserTrail.length >= 2) {
+      for (let i = 1; i < this.laserTrail.length; i++) {
+        const p1 = this.laserTrail[i - 1];
+        const p2 = this.laserTrail[i];
+        const age = now - p2.timestamp;
+        const alpha = Math.max(0, 1 - age / maxAgeMs);
 
-      ctx.beginPath();
-      ctx.moveTo(p1.x, p1.y);
-      ctx.lineTo(p2.x, p2.y);
-      ctx.strokeStyle = `rgba(255, 42, 95, ${alpha})`;
-      ctx.lineWidth = 4 * alpha;
-      ctx.shadowColor = '#ff2a5f';
-      ctx.shadowBlur = 10 * alpha;
-      ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.strokeStyle = `rgba(255, 42, 95, ${alpha})`;
+        ctx.lineWidth = Math.max(2, 4 * alpha);
+        ctx.shadowColor = '#ff2a5f';
+        ctx.shadowBlur = 10 * alpha;
+        ctx.stroke();
+      }
     }
+
+    // Always draw bright laser dot at the current tip
+    const tip = this.laserTrail[this.laserTrail.length - 1];
+    ctx.beginPath();
+    ctx.arc(tip.x, tip.y, 4 / this.scale, 0, Math.PI * 2);
+    ctx.fillStyle = '#ff2a5f';
+    ctx.shadowColor = '#ff2a5f';
+    ctx.shadowBlur = 12;
+    ctx.fill();
     ctx.shadowBlur = 0;
   }
 

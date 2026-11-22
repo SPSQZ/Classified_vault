@@ -24,9 +24,6 @@ import { sentinel } from '../sentinel/sentinelCore';
 import { networkSentinel } from '../sentinel/networkHook';
 import { auditLogger, AuditEvent } from '../sentinel/auditLogger';
 import { authManager, AuthSession } from '../verification/authManager';
-import { TotpEngine } from '../verification/totpEngine';
-import { morseDetector } from '../verification/morseBlinkDetector';
-import { cameraTracker } from '../verification/cameraLiveness';
 import { covertVoice } from '../verification/covertVoiceListener';
 
 import { CryptoEngine } from '../storage/cryptoEngine';
@@ -45,12 +42,17 @@ import { airBridge } from '../ecosystem/airBridgeServer';
 import { QrPairingEngine } from '../ecosystem/qrPairing';
 import { p2pTransfer } from '../ecosystem/p2pTransfer';
 
+import { VaultSettingsModal } from './VaultSettingsModal';
+import { motionPasswordEngine } from '../verification/motionPasswordEngine';
+
 export class SignalRadarHUD {
   private container: HTMLElement;
+  private settingsModal: VaultSettingsModal;
   private leftDrawerOpen: boolean = false;
   private preAuthView: 'unlock' | 'logs' = 'unlock';
   private moreOptionsOpen: boolean = false;
   private currentAuthMethod: 'passphrase' | 'totp' | 'biometric' = 'passphrase';
+  private biometricSubMethod: 'finger' | 'camera' = 'finger';
   private activeLogTab: 'SECURE' | 'INFO' | 'WARNING' | 'ALERT' = 'SECURE';
 
   private activeModule: 'files' | 'notes' | 'tasks' | 'calendar' | 'canvas' | 'airbridge' = 'files';
@@ -77,6 +79,7 @@ export class SignalRadarHUD {
 
   constructor(container: HTMLElement) {
     this.container = container;
+    this.settingsModal = new VaultSettingsModal(() => this.render());
     this.render();
     this.subscribeUpdates();
   }
@@ -100,13 +103,13 @@ export class SignalRadarHUD {
             </svg>
           </button>
           <span class="titlebar-title">${
-            isUnlocked
-              ? 'Classified Vault // Workspace'
-              : (this.preAuthView === 'logs' ? 'Logs' : 'Classified Vault')
+            this.preAuthView === 'logs'
+              ? (isUnlocked ? 'Classified Vault // Sentinel Logs' : 'Logs')
+              : (isUnlocked ? 'Classified Vault // Workspace' : 'Classified Vault')
           }</span>
         </div>
 
-        <div class="titlebar-center">
+        <div class="titlebar-center" style="display: flex; align-items: center; gap: 8px;">
           <div class="titlebar-pill">
             <span class="status-dot"></span>
             <span>${
@@ -115,6 +118,9 @@ export class SignalRadarHUD {
                 : (net.blockedCount > 0 ? `${net.blockedCount} Probes Blocked` : 'Air-Gap Enforced')
             }</span>
           </div>
+          ${isUnlocked ? `
+            <button class="minimal-btn secondary-btn" id="btn-open-settings" style="height: 22px; padding: 0 8px; font-size: 10px;" title="Vault Settings & Security">⚙️ Settings</button>
+          ` : ''}
         </div>
 
         <div class="titlebar-right window-controls">
@@ -132,20 +138,55 @@ export class SignalRadarHUD {
           <button class="drawer-close-btn" id="btn-close-left-drawer">✕</button>
         </div>
         <nav class="drawer-nav">
-          <button class="drawer-nav-item ${!isUnlocked && this.preAuthView === 'unlock' ? 'active' : ''}" id="drawer-nav-unlock">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-            </svg>
-            <span>Unlock</span>
-          </button>
-          <button class="drawer-nav-item ${!isUnlocked && this.preAuthView === 'logs' ? 'active' : ''}" id="drawer-nav-logs">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
-            </svg>
-            <span>Monitor Logs</span>
-            <span class="drawer-badge">${events.length}</span>
-          </button>
+          ${
+            isUnlocked
+              ? `
+                <button class="drawer-nav-item ${this.preAuthView !== 'logs' ? 'active' : ''}" id="drawer-nav-workspace">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="3" y="3" width="7" height="7"></rect>
+                    <rect x="14" y="3" width="7" height="7"></rect>
+                    <rect x="14" y="14" width="7" height="7"></rect>
+                    <rect x="3" y="14" width="7" height="7"></rect>
+                  </svg>
+                  <span>Active Workspace</span>
+                </button>
+                <button class="drawer-nav-item ${this.preAuthView === 'logs' ? 'active' : ''}" id="drawer-nav-logs">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+                  </svg>
+                  <span>Monitor Logs</span>
+                  <span class="drawer-badge">${events.length}</span>
+                </button>
+                <button class="drawer-nav-item" id="drawer-nav-settings">
+                  <span style="font-size: 13px;">⚙️</span>
+                  <span>Vault Settings</span>
+                </button>
+                <div style="height: 1px; background: var(--border-subtle); margin: 6px 0;"></div>
+                <button class="drawer-nav-item" id="drawer-nav-lock" style="color: var(--color-alert);">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                    <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                  </svg>
+                  <span>Lock Vault</span>
+                </button>
+              `
+              : `
+                <button class="drawer-nav-item ${this.preAuthView === 'unlock' ? 'active' : ''}" id="drawer-nav-unlock">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                    <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                  </svg>
+                  <span>Unlock</span>
+                </button>
+                <button class="drawer-nav-item ${this.preAuthView === 'logs' ? 'active' : ''}" id="drawer-nav-logs">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+                  </svg>
+                  <span>Monitor Logs</span>
+                  <span class="drawer-badge">${events.length}</span>
+                </button>
+              `
+          }
         </nav>
         <div class="drawer-footer-info">
           <div class="drawer-info-line"><span>Sentinel Air-Gap</span> <span class="text-green">ARMED</span></div>
@@ -157,11 +198,11 @@ export class SignalRadarHUD {
       <!-- MAIN VIEWPORT CONTENT -->
       <main class="viewport-container" id="viewport-main">
         ${
-          isUnlocked
-            ? this.renderWorkspace(session, isDecoy)
-            : (this.preAuthView === 'unlock'
-                ? this.renderUnlockView()
-                : this.renderLogsView(net, events))
+          this.preAuthView === 'logs'
+            ? this.renderLogsView(net, events, isUnlocked)
+            : (isUnlocked
+                ? this.renderWorkspace(session, isDecoy)
+                : this.renderUnlockView())
         }
       </main>
 
@@ -170,6 +211,9 @@ export class SignalRadarHUD {
 
       <!-- NEW NOTE IN-APP MODAL (ZERO BROWSER POPUPS) -->
       ${this.renderNewNoteModal()}
+
+      <!-- CENTRAL SETTINGS & SECURITY MODAL -->
+      ${this.settingsModal.render()}
 
       <!-- HUD TOAST NOTIFICATIONS -->
       ${this.renderToast()}
@@ -269,8 +313,8 @@ export class SignalRadarHUD {
 
           <!-- When 2FA TOTP Method -->
           ${this.currentAuthMethod === 'totp' ? `
-            <div style="font-size: 11px; color: var(--color-text-dim); text-align: center; margin-bottom: 2px;">
-              Shared Secret: <code class="font-mono text-radar">${authManager.getVaultTotpSecret()}</code>
+            <div style="font-size: 11px; color: var(--color-text-dim); text-align: center; margin-bottom: 6px;">
+              Enter 6-digit code from Google Authenticator on your phone
             </div>
             <div class="input-container">
               <input 
@@ -279,38 +323,91 @@ export class SignalRadarHUD {
                 class="minimal-input font-mono" 
                 placeholder="000 000" 
                 maxlength="6" 
-                style="letter-spacing: 0.3em; text-align: center; font-size: 16px;" 
+                style="letter-spacing: 0.35em; text-align: center; font-size: 18px; font-weight: 700; color: #00ff9d;" 
                 autocomplete="off" 
                 autofocus
               />
             </div>
-            <div style="display: flex; gap: 8px;">
-              <button class="minimal-btn secondary-btn" id="btn-calc-live-totp" style="flex: 1; font-size: 11px;">Generate Code</button>
-              <button class="minimal-btn primary-btn" id="btn-verify-totp" style="flex: 1;">Verify</button>
-            </div>
+            <button class="minimal-btn primary-btn" id="btn-verify-totp">Verify & Unlock</button>
           ` : ''}
 
-          <!-- When Biometric / Emergency Cam Method -->
+          <!-- When Biometric (Kinetic Finger Motion & Optical Face Code) -->
           ${this.currentAuthMethod === 'biometric' ? `
-            <div class="biometric-box">
-              <div style="font-size: 12px; font-weight: 500; color: var(--color-text-bright); margin-bottom: 2px; text-align: center;">
-                Covert Multi-Modal Recovery
+            <div class="biometric-box" style="padding: 12px;">
+              <div style="display: flex; gap: 4px; margin-bottom: 10px; border-bottom: 1px solid var(--border-subtle); padding-bottom: 6px;">
+                <button class="canvas-tool-btn ${this.biometricSubMethod === 'finger' ? 'active' : ''}" id="btn-sub-finger" style="flex: 1; font-size: 10px; padding: 4px 6px;">
+                  👆 Finger Motion
+                </button>
+                <button class="canvas-tool-btn ${this.biometricSubMethod === 'camera' ? 'active' : ''}" id="btn-sub-camera" style="flex: 1; font-size: 10px; padding: 4px 6px;">
+                  👁️ Camera Face Code
+                </button>
               </div>
-              <div style="font-size: 10px; color: var(--color-muted); text-align: center; margin-bottom: 8px;">
-                Morse Blink: Short-Long-Short (.-.) | Duress: (---)
-              </div>
-              <div style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-xs); padding: 8px; margin-bottom: 8px; display: flex; justify-content: space-between; font-size: 11px;">
-                <span class="text-dim">Buffer:</span>
-                <span class="font-mono text-radar" id="morse-buffer-display">${morseDetector.getBuffer().join(' ') || '(Waiting for blinks...)'}</span>
-              </div>
-              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
-                <button class="minimal-btn secondary-btn" id="btn-simulate-dot" style="font-size: 11px;">• Short Blink</button>
-                <button class="minimal-btn secondary-btn" id="btn-simulate-dash" style="font-size: 11px;">— Long Blink</button>
-              </div>
-              <div style="display: flex; gap: 6px;">
-                <button class="minimal-btn primary-btn" id="btn-submit-emergency" style="flex: 1; font-size: 12px;">Submit</button>
-                <button class="minimal-btn secondary-btn" id="btn-duress-test" style="flex: 1; font-size: 11px; color: var(--color-alert);">Duress (---)</button>
-              </div>
+
+              ${this.biometricSubMethod === 'finger' ? `
+                <div style="font-size: 11px; color: var(--color-text-dim); text-align: center; margin-bottom: 8px;">
+                  Touch pad & slide finger in secret motion sequence:
+                </div>
+                
+                <!-- Interactive Finger Motion Sensor Pad -->
+                <div id="finger-motion-pad" style="width: 100%; min-height: 95px; background: rgba(5, 10, 18, 0.9); border: 2px dashed #00ff9d; border-radius: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: pointer; user-select: none; overflow: hidden; touch-action: none; padding: 12px;">
+                  <div style="font-size: 30px; filter: drop-shadow(0 0 8px rgba(0,255,157,0.5));">👆</div>
+                  <div style="font-size: 10px; color: var(--color-secure); font-weight: 600; margin-top: 4px;">TOUCH & SLIDE IN SENSOR AREA</div>
+                  <div style="font-size: 9px; color: var(--color-muted); margin-top: 2px;">Slide and lift finger to enter vectors</div>
+                </div>
+
+                <!-- Dedicated Separate Tray for Detected Steps -->
+                <div style="margin-top: 6px; background: #080c14; border: 1px solid var(--border-subtle); border-radius: 6px; padding: 6px 10px; display: flex; align-items: center; justify-content: space-between; min-height: 32px;">
+                  <span style="font-size: 9px; color: var(--color-text-dim); font-weight: 600;">DETECTED:</span>
+                  <div id="gesture-detected-pills" style="display: flex; gap: 4px; align-items: center; flex-wrap: wrap;">
+                    ${motionPasswordEngine.getCurrentDetectedSteps().length > 0 ? motionPasswordEngine.getCurrentDetectedSteps().map(s => `
+                      <span style="background: rgba(0,255,157,0.25); border: 1px solid #00ff9d; color: #00ff9d; font-size: 9px; padding: 2px 6px; border-radius: 3px; font-weight: 700;">
+                        ${s === 'DOWN' ? '↓ DOWN' : s === 'RIGHT' ? '→ RIGHT' : s === 'UP' ? '↑ UP' : '← LEFT'}
+                      </span>
+                    `).join('') : `<span style="font-size: 9px; color: var(--color-muted); font-style: italic;">Awaiting motion</span>`}
+                  </div>
+                </div>
+
+                <div style="display: flex; gap: 6px; margin-top: 8px;">
+                  <button class="minimal-btn primary-btn" id="btn-confirm-motion-auth" style="flex: 1; font-size: 11px;">
+                    Authorize Motion Gesture
+                  </button>
+                  <button class="minimal-btn secondary-btn" id="btn-reset-motion-auth" style="font-size: 11px; padding: 0 10px;">
+                    Reset
+                  </button>
+                </div>
+              ` : `
+                <!-- Optical Camera Reticle -->
+                <div style="text-align: center;">
+                  <div style="position: relative; width: 130px; height: 130px; margin: 0 auto 8px auto;">
+                    <video id="face-code-video" autoplay playsinline muted style="width: 130px; height: 130px; border-radius: 50%; object-fit: cover; border: 2px solid #00e5ff; box-shadow: 0 0 16px rgba(0, 229, 255, 0.4); background: #000; display: block;"></video>
+                    <div style="position: absolute; inset: 0; border-radius: 50%; border: 1px dashed rgba(0,229,255,0.6); pointer-events: none;"></div>
+                  </div>
+
+                  <div style="font-size: 10px; color: var(--color-secure); font-weight: 600; margin-bottom: 6px;" id="face-code-status-pill">
+                    Step ${motionPasswordEngine.getCurrentFaceStepIndex() + 1}/3: ${
+                      motionPasswordEngine.getCurrentFaceStepIndex() === 0 ? 'Align Face in Circle' :
+                      motionPasswordEngine.getCurrentFaceStepIndex() === 1 ? motionPasswordEngine.getFaceConfig().glanceLabel :
+                      motionPasswordEngine.getCurrentFaceStepIndex() === 2 ? motionPasswordEngine.getFaceConfig().blinkLabel :
+                      '✓ Authorization Complete'
+                    }
+                  </div>
+
+                  <div style="display: flex; gap: 6px;">
+                    <button class="minimal-btn primary-btn" id="btn-engage-camera" style="flex: 1; font-size: 11px;">
+                      Start WebCam
+                    </button>
+                    <button class="minimal-btn secondary-btn" id="btn-trigger-glance" style="font-size: 11px; padding: 0 8px;" title="Glance step">
+                      ↘️ Glance
+                    </button>
+                    <button class="minimal-btn secondary-btn" id="btn-trigger-blink" style="font-size: 11px; padding: 0 8px;" title="Trigger ocular blink step">
+                      👁️ Blink
+                    </button>
+                    <button class="minimal-btn secondary-btn" id="btn-face-duress" style="font-size: 10px; color: var(--color-alert);" title="Duress trigger">
+                      Duress
+                    </button>
+                  </div>
+                </div>
+              `}
             </div>
           ` : ''}
 
@@ -354,7 +451,7 @@ export class SignalRadarHUD {
   }
 
   // --- SCREEN 2: DETAILED MONITOR LOGS VIEW (IMAGE 1 BOTTOM SKETCH) ---
-  private renderLogsView(net: ReturnType<typeof networkSentinel.getStats>, events: AuditEvent[]): string {
+  private renderLogsView(net: ReturnType<typeof networkSentinel.getStats>, events: AuditEvent[], isUnlocked: boolean = false): string {
     const filteredEvents = events.filter((e) => e.level === this.activeLogTab).reverse();
 
     return `
@@ -384,8 +481,8 @@ export class SignalRadarHUD {
             <button class="minimal-btn secondary-btn" id="btn-test-leak-logs" style="height: 28px; padding: 0 10px; font-size: 11px;">
               ⚡ Test Leak Block
             </button>
-            <button class="minimal-btn secondary-btn" id="btn-back-to-unlock" style="height: 28px; padding: 0 10px; font-size: 11px;">
-              ← Back to Unlock
+            <button class="minimal-btn primary-btn" id="btn-back-to-unlock" style="height: 28px; padding: 0 12px; font-size: 11px; width: auto;">
+              ${isUnlocked ? '← Return to Workspace' : '← Back to Unlock'}
             </button>
           </div>
         </div>
@@ -508,11 +605,8 @@ export class SignalRadarHUD {
 
           <input type="file" id="file-importer-input" style="display: none;" />
           <input type="file" id="backup-importer-input" accept=".cvault,application/json" style="display: none;" />
-          <button class="minimal-btn primary-btn" id="btn-import-file" style="height: 32px; font-size: 12px; padding: 0 12px; width: auto;">
+          <button class="minimal-btn primary-btn" id="btn-import-file" style="height: 32px; font-size: 12px; padding: 0 14px; width: auto;">
             <span>📁 Import & Encrypt</span>
-          </button>
-          <button class="minimal-btn secondary-btn" id="btn-create-note" style="height: 32px; font-size: 12px; padding: 0 12px;">
-            <span>📝 New Doc</span>
           </button>
           <button class="minimal-btn secondary-btn" id="btn-export-backup" style="height: 32px; font-size: 12px; padding: 0 12px;" title="Export portable .cvault encrypted snapshot">
             <span>💾 Export .cvault</span>
@@ -928,11 +1022,36 @@ export class SignalRadarHUD {
           <button class="minimal-btn secondary-btn" id="btn-canvas-zoom-reset" style="height: 22px; padding: 0 6px; font-size: 10px;">100%</button>
           <div class="canvas-dock-divider"></div>
 
-          <!-- File Import / Export -->
-          <button class="minimal-btn secondary-btn" id="btn-import-tldr" style="height: 24px; padding: 0 8px; font-size: 10px;" title="Import .tldr file">📥 .tldr</button>
-          <button class="minimal-btn secondary-btn" id="btn-export-tldr" style="height: 24px; padding: 0 8px; font-size: 10px;" title="Export native .tldr format">💾 .tldr</button>
-          <button class="minimal-btn secondary-btn" id="btn-export-png" style="height: 24px; padding: 0 8px; font-size: 10px;" title="Export PNG image">🖼️ PNG</button>
-          <button class="minimal-btn secondary-btn" id="btn-clear-canvas" style="height: 24px; padding: 0 8px; font-size: 10px; color: var(--color-alert);">Clear</button>
+          <!-- Canvas Grid Theme (Dots, Grid, Plain) -->
+          <div class="canvas-segmented-group" style="display: flex; gap: 2px;">
+            <button class="canvas-tool-btn ${canvasEngine.getGridTheme() === 'dots' ? 'active' : ''}" data-theme="dots" style="width: auto; padding: 0 6px; font-size: 10px;" title="Grid Theme: Dots">⁝⁝ Dots</button>
+            <button class="canvas-tool-btn ${canvasEngine.getGridTheme() === 'grid' ? 'active' : ''}" data-theme="grid" style="width: auto; padding: 0 6px; font-size: 10px;" title="Grid Theme: Grid Lines">▦ Grid</button>
+            <button class="canvas-tool-btn ${canvasEngine.getGridTheme() === 'plain' ? 'active' : ''}" data-theme="plain" style="width: auto; padding: 0 6px; font-size: 10px;" title="Grid Theme: Plain Dark">■ Plain</button>
+          </div>
+          <div class="canvas-dock-divider"></div>
+
+          <!-- Canvas Background Colors / Themes -->
+          <div class="canvas-bg-picker" style="display: flex; align-items: center; gap: 4px; padding: 0 2px;">
+            <span style="font-size: 10px; color: var(--color-muted); font-weight: 600;">BG:</span>
+            <div class="canvas-bg-dot ${canvasEngine.getBgColor() === '#070b12' ? 'active' : ''}" data-bg="#070b12" style="background: #070b12; border: 1px solid #232d42;" title="Obsidian Black"></div>
+            <div class="canvas-bg-dot ${canvasEngine.getBgColor() === '#0b1528' ? 'active' : ''}" data-bg="#0b1528" style="background: #0b1528; border: 1px solid #1e3a8a;" title="Midnight Blue"></div>
+            <div class="canvas-bg-dot ${canvasEngine.getBgColor() === '#05180f' ? 'active' : ''}" data-bg="#05180f" style="background: #05180f; border: 1px solid #064e3b;" title="Phosphor Matrix"></div>
+            <div class="canvas-bg-dot ${canvasEngine.getBgColor() === '#181e29' ? 'active' : ''}" data-bg="#181e29" style="background: #181e29; border: 1px solid #374151;" title="Charcoal Slate"></div>
+            <div class="canvas-bg-dot ${canvasEngine.getBgColor() === '#0c213d' ? 'active' : ''}" data-bg="#0c213d" style="background: #0c213d; border: 1px solid #1e40af;" title="Blueprint Indigo"></div>
+            <div class="canvas-bg-dot ${canvasEngine.getBgColor() === '#f5f0e6' ? 'active' : ''}" data-bg="#f5f0e6" style="background: #f5f0e6; border: 1px solid #d1d5db;" title="Warm Light Parchment"></div>
+          </div>
+          <div class="canvas-dock-divider"></div>
+
+          <!-- Stroke Line Width (1px, 2px, 4px) -->
+          <div class="canvas-segmented-group" style="display: flex; align-items: center; gap: 2px;">
+            <span style="font-size: 10px; color: var(--color-muted); font-weight: 600; margin-right: 2px;">Line:</span>
+            <button class="canvas-tool-btn ${canvasEngine.getLineWidth() === 1 ? 'active' : ''}" data-stroke="1" style="width: auto; padding: 0 5px; font-size: 10px;" title="Line Width: Thin (1px)">1px</button>
+            <button class="canvas-tool-btn ${canvasEngine.getLineWidth() === 2 ? 'active' : ''}" data-stroke="2" style="width: auto; padding: 0 5px; font-size: 10px;" title="Line Width: Medium (2px)">2px</button>
+            <button class="canvas-tool-btn ${canvasEngine.getLineWidth() === 4 ? 'active' : ''}" data-stroke="4" style="width: auto; padding: 0 5px; font-size: 10px;" title="Line Width: Bold (4px)">4px</button>
+          </div>
+          <div class="canvas-dock-divider"></div>
+
+          <button class="minimal-btn secondary-btn" id="btn-clear-canvas" style="height: 24px; padding: 0 8px; font-size: 10px; color: var(--color-alert);" title="Clear canvas elements">Clear</button>
         </div>
 
         <!-- INFINITE CANVAS ELEMENT -->
@@ -942,6 +1061,9 @@ export class SignalRadarHUD {
         <div class="canvas-status-bar">
           <div class="canvas-status-pill">
             Tool: <strong style="color: var(--color-secure); text-transform: uppercase;">${activeTool}</strong> | Elements: <strong>${canvasEngine.getElements().length}</strong>
+          </div>
+          <div class="canvas-status-pill">
+            🔒 <strong style="color: var(--color-secure);">VAULT ENCRYPTED</strong> (AES-256-GCM In-Memory Persistence)
           </div>
           <div class="canvas-status-pill">
             Shortcuts: <strong>V</strong> Select • <strong>H</strong> Pan • <strong>P</strong> Pen • <strong>S</strong> Note • <strong>Del</strong> Delete • <strong>Ctrl+Z</strong> Undo
@@ -1061,12 +1183,15 @@ export class SignalRadarHUD {
   private renderModalPreview(): string {
     if (!this.currentPreviewStream) return '';
 
-    const isImage = this.currentPreviewStream.mimeType.startsWith('image/');
+    const ext = (this.previewItemName.split('.').pop() || '').toLowerCase();
+    const isImage = this.currentPreviewStream.mimeType.startsWith('image/') ||
+                    ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp', 'ico'].includes(ext);
     const isText = this.currentPreviewStream.mimeType.startsWith('text/') || 
                    this.currentPreviewStream.mimeType.includes('markdown') ||
                    this.currentPreviewStream.mimeType.includes('json') ||
                    this.currentPreviewStream.mimeType.includes('javascript') ||
-                   this.currentPreviewStream.mimeType.includes('typescript');
+                   this.currentPreviewStream.mimeType.includes('typescript') ||
+                   ['md', 'markdown', 'txt', 'json', 'csv', 'yaml', 'yml', 'log', 'xml', 'ts', 'js', 'html', 'css', 'py', 'sh', 'sql', 'toml', 'env'].includes(ext);
 
     return `
       <div class="vault-modal-overlay" id="preview-modal-overlay">
@@ -1242,9 +1367,16 @@ export class SignalRadarHUD {
       this.render();
     });
 
-    // 3. Left Drawer Nav Items (Unlock & Monitor Logs)
+    // 3. Left Drawer Nav Items (Unlock, Workspace, Monitor Logs & Lock)
     const navUnlock = document.getElementById('drawer-nav-unlock');
     navUnlock?.addEventListener('click', () => {
+      this.preAuthView = 'unlock';
+      this.leftDrawerOpen = false;
+      this.render();
+    });
+
+    const navWorkspace = document.getElementById('drawer-nav-workspace');
+    navWorkspace?.addEventListener('click', () => {
       this.preAuthView = 'unlock';
       this.leftDrawerOpen = false;
       this.render();
@@ -1255,6 +1387,22 @@ export class SignalRadarHUD {
       this.preAuthView = 'logs';
       this.leftDrawerOpen = false;
       this.render();
+    });
+
+    const navSettings = document.getElementById('drawer-nav-settings');
+    navSettings?.addEventListener('click', () => {
+      this.leftDrawerOpen = false;
+      this.settingsModal.open();
+    });
+
+    const btnTitlebarSettings = document.getElementById('btn-open-settings');
+    btnTitlebarSettings?.addEventListener('click', () => {
+      this.settingsModal.open();
+    });
+
+    const navLock = document.getElementById('drawer-nav-lock');
+    navLock?.addEventListener('click', () => {
+      this.executeLockVault();
     });
 
     // 4. Pre-Auth Unlock Events
@@ -1301,58 +1449,123 @@ export class SignalRadarHUD {
 
     // TOTP Unlock
     const totpInput = document.getElementById('input-totp-code') as HTMLInputElement;
-    const btnCalcTotp = document.getElementById('btn-calc-live-totp');
-    btnCalcTotp?.addEventListener('click', async () => {
-      const { code } = await TotpEngine.generateCode(authManager.getVaultTotpSecret());
-      if (totpInput) totpInput.value = code;
-    });
-
     const btnVerifyTotp = document.getElementById('btn-verify-totp');
-    btnVerifyTotp?.addEventListener('click', async () => {
+    const submitTotp = async () => {
       if (!totpInput) return;
       const errorMsg = document.getElementById('auth-error-msg');
       const result = await authManager.unlockWithTotp(totpInput.value);
       if (!result.success && errorMsg) {
-        errorMsg.textContent = result.error || 'Invalid TOTP code';
+        errorMsg.textContent = result.error || 'Invalid 6-digit TOTP code';
         errorMsg.style.display = 'block';
       }
+    };
+    btnVerifyTotp?.addEventListener('click', submitTotp);
+    totpInput?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submitTotp();
     });
 
-    // Biometric & Blink Buttons
-    const btnDot = document.getElementById('btn-simulate-dot');
-    btnDot?.addEventListener('click', () => {
-      morseDetector.registerBlink(200);
-      const display = document.getElementById('morse-buffer-display');
-      if (display) display.textContent = morseDetector.getBuffer().join(' ');
+    // Biometric Sub-Method Toggles
+    document.getElementById('btn-sub-finger')?.addEventListener('click', () => {
+      motionPasswordEngine.stopCameraFaceCode();
+      this.biometricSubMethod = 'finger';
+      this.render();
+    });
+    document.getElementById('btn-sub-camera')?.addEventListener('click', () => {
+      this.biometricSubMethod = 'camera';
+      this.render();
     });
 
-    const btnDash = document.getElementById('btn-simulate-dash');
-    btnDash?.addEventListener('click', () => {
-      morseDetector.registerBlink(500);
-      const display = document.getElementById('morse-buffer-display');
-      if (display) display.textContent = morseDetector.getBuffer().join(' ');
-    });
+    // Finger Kinetic Gesture Touch Pad
+    const motionPad = document.getElementById('finger-motion-pad');
+    if (motionPad) {
+      motionPad.addEventListener('pointerdown', (e) => {
+        try { motionPad.setPointerCapture(e.pointerId); } catch {}
+        motionPasswordEngine.startFingerTracking(e.clientX, e.clientY, false);
+      });
+      motionPad.addEventListener('pointermove', (e) => {
+        const { addedDirection } = motionPasswordEngine.trackFingerMove(e.clientX, e.clientY);
+        if (addedDirection) {
+          const pillContainer = document.getElementById('gesture-detected-pills');
+          if (pillContainer) {
+            pillContainer.innerHTML = motionPasswordEngine.getCurrentDetectedSteps().map(s => `
+              <span style="background: rgba(0,255,157,0.25); border: 1px solid #00ff9d; color: #00ff9d; font-size: 9px; padding: 2px 6px; border-radius: 3px; font-weight: 700;">
+                ${s === 'DOWN' ? '↓ DOWN' : s === 'RIGHT' ? '→ RIGHT' : s === 'UP' ? '↑ UP' : '← LEFT'}
+              </span>
+            `).join('');
+          }
+        }
+      });
+    }
 
-    const btnSubmitEmergency = document.getElementById('btn-submit-emergency');
-    btnSubmitEmergency?.addEventListener('click', async () => {
-      covertVoice.simulateAcousticTrigger();
-      const seqResult = morseDetector.evaluateBuffer();
-      const res = await authManager.unlockWithEmergency(seqResult);
+    document.getElementById('btn-confirm-motion-auth')?.addEventListener('click', async () => {
+      const result = motionPasswordEngine.finishFingerTracking();
       const errorMsg = document.getElementById('auth-error-msg');
-      if (!res.success && errorMsg) {
-        errorMsg.textContent = res.error || 'Sequence rejected';
+      if (result.success) {
+        await authManager.unlockWithMotionGesture(result.isDuress);
+      } else if (errorMsg) {
+        errorMsg.textContent = `Kinetic gesture rejected: [${result.detected.join(', ') || 'No motion detected'}]`;
         errorMsg.style.display = 'block';
       }
     });
 
-    const btnDuress = document.getElementById('btn-duress-test');
-    btnDuress?.addEventListener('click', async () => {
-      morseDetector.reset();
-      morseDetector.registerBlink(500);
-      morseDetector.registerBlink(500);
-      morseDetector.registerBlink(500);
-      const seqResult = morseDetector.evaluateBuffer();
-      await authManager.unlockWithEmergency(seqResult);
+    document.getElementById('btn-reset-motion-auth')?.addEventListener('click', () => {
+      motionPasswordEngine.resetFingerTracking();
+      const pillContainer = document.getElementById('gesture-detected-pills');
+      if (pillContainer) pillContainer.innerHTML = '';
+      const errorMsg = document.getElementById('auth-error-msg');
+      if (errorMsg) errorMsg.style.display = 'none';
+    });
+
+    // Camera Face Code Events
+    const btnEngageCam = document.getElementById('btn-engage-camera');
+    btnEngageCam?.addEventListener('click', async () => {
+      const video = document.getElementById('face-code-video') as HTMLVideoElement;
+      if (video) {
+        try {
+          await motionPasswordEngine.startCameraFaceCode(video);
+          btnEngageCam.textContent = 'Reticle Active';
+          btnEngageCam.classList.add('active');
+        } catch {
+          this.showToast('Camera hardware denied or unavailable', 'ALERT');
+        }
+      }
+    });
+
+    document.getElementById('btn-trigger-glance')?.addEventListener('click', () => {
+      motionPasswordEngine.registerFaceGlance();
+      const pill = document.getElementById('face-code-status-pill');
+      if (pill) {
+        const stepIdx = motionPasswordEngine.getCurrentFaceStepIndex();
+        pill.textContent = `Step ${stepIdx + 1}/3: ${
+          stepIdx === 0 ? 'Align Face in Circle' :
+          stepIdx === 1 ? 'Glance Down-Right' :
+          stepIdx === 2 ? 'Double Blink Twice' :
+          '✓ Authorization Complete'
+        }`;
+      }
+    });
+
+    document.getElementById('btn-trigger-blink')?.addEventListener('click', async () => {
+      motionPasswordEngine.registerFaceBlink();
+      const pill = document.getElementById('face-code-status-pill');
+      if (pill) {
+        const stepIdx = motionPasswordEngine.getCurrentFaceStepIndex();
+        pill.textContent = `Step ${stepIdx + 1}/3: ${
+          stepIdx === 0 ? 'Align Face in Circle' :
+          stepIdx === 1 ? 'Glance Down-Right' :
+          stepIdx === 2 ? 'Double Blink Twice' :
+          '✓ Authorization Complete'
+        }`;
+      }
+      if (motionPasswordEngine.isFaceCodeComplete()) {
+        motionPasswordEngine.stopCameraFaceCode();
+        await authManager.unlockWithFaceCode(false);
+      }
+    });
+
+    document.getElementById('btn-face-duress')?.addEventListener('click', async () => {
+      motionPasswordEngine.stopCameraFaceCode();
+      await authManager.unlockWithFaceCode(true);
     });
 
     // 5. Monitor Logs View Events
@@ -1383,17 +1596,23 @@ export class SignalRadarHUD {
     this.attachWorkspaceEvents();
   }
 
+  private executeLockVault(): void {
+    motionPasswordEngine.stopCameraFaceCode();
+    covertVoice.stop();
+    inMemoryStream.revokeAll();
+    searchIndex.clear();
+    canvasEngine.unmount();
+    this.preAuthView = 'unlock';
+    this.leftDrawerOpen = false;
+    authManager.lock();
+    this.showToast('Vault locked & RAM keys purged', 'ALERT');
+  }
+
   private attachWorkspaceEvents(): void {
     // Lock Vault
     const btnLockVault = document.getElementById('btn-lock-vault');
     btnLockVault?.addEventListener('click', () => {
-      cameraTracker.stop();
-      covertVoice.stop();
-      inMemoryStream.revokeAll();
-      searchIndex.clear();
-      canvasEngine.unmount();
-      this.preAuthView = 'unlock';
-      authManager.lock();
+      this.executeLockVault();
     });
 
     // Module dock buttons
@@ -1457,14 +1676,14 @@ export class SignalRadarHUD {
       const text = await files[0].text();
       try {
         const res = await BackupPacker.importBackup(text);
-        alert(`Encrypted backup restored: ${res.itemCount} items imported successfully.`);
+        this.showToast(`Encrypted backup restored: ${res.itemCount} items imported successfully.`, 'SUCCESS');
         const session = authManager.getSession();
         if (session.activeKeyBundle) {
           await authManager.loadVaultData(session.activeKeyBundle.cryptoKey);
         }
         this.render();
       } catch (err) {
-        alert(`Failed to restore backup: ${String(err)}`);
+        this.showToast(`Failed to restore backup: ${String(err)}`, 'ALERT');
       }
       backupFileInput.value = '';
     });
@@ -1610,17 +1829,51 @@ export class SignalRadarHUD {
     });
 
     const btnAddNoteInline = document.getElementById('btn-add-note-inline');
-    btnAddNoteInline?.addEventListener('click', async () => {
-      const title = prompt('Enter note title:', 'New Classified Note.md');
-      if (title) {
-        notesEngine.createNote(title);
-        await authManager.saveVaultData();
-        this.showToast(`Created encrypted note '${title}'`, 'SUCCESS');
+    btnAddNoteInline?.addEventListener('click', () => {
+      this.showNewNoteModal = true;
+      this.render();
+      const modalInput = document.getElementById('input-modal-note-title') as HTMLInputElement;
+      modalInput?.focus();
+      modalInput?.select();
+    });
+
+    // In-App New Note Modal Attachments
+    const btnConfirmNewNote = document.getElementById('btn-confirm-new-note');
+    const btnCancelNewNote = document.getElementById('btn-cancel-new-note');
+    const btnCloseNewNoteModal = document.getElementById('btn-close-new-note-modal');
+    const inputModalNoteTitle = document.getElementById('input-modal-note-title') as HTMLInputElement;
+
+    const handleCreateNoteFromModal = async () => {
+      const title = inputModalNoteTitle?.value?.trim() || 'New Classified Note.md';
+      notesEngine.createNote(title);
+      await authManager.saveVaultData();
+      this.showNewNoteModal = false;
+      this.showToast(`Created encrypted note '${title}'`, 'SUCCESS');
+      this.render();
+      const textarea = document.getElementById('notes-textarea-input') as HTMLTextAreaElement;
+      textarea?.focus();
+    };
+
+    btnConfirmNewNote?.addEventListener('click', handleCreateNoteFromModal);
+    inputModalNoteTitle?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        handleCreateNoteFromModal();
+      } else if (e.key === 'Escape') {
+        this.showNewNoteModal = false;
         this.render();
       }
     });
 
+    const handleCloseNewNoteModal = () => {
+      this.showNewNoteModal = false;
+      this.render();
+    };
+    btnCancelNewNote?.addEventListener('click', handleCloseNewNoteModal);
+    btnCloseNewNoteModal?.addEventListener('click', handleCloseNewNoteModal);
+
     const notesTextarea = document.getElementById('notes-textarea-input') as HTMLTextAreaElement;
+    let saveNoteDebounceTimer: number | null = null;
     notesTextarea?.addEventListener('input', (e) => {
       const val = (e.target as HTMLTextAreaElement).value;
       notesEngine.updateActiveContent(val);
@@ -1628,8 +1881,13 @@ export class SignalRadarHUD {
       if (previewEl) {
         previewEl.innerHTML = notesEngine.renderMarkdownToHtml(val);
       }
+      if (saveNoteDebounceTimer) clearTimeout(saveNoteDebounceTimer);
+      saveNoteDebounceTimer = window.setTimeout(async () => {
+        await authManager.saveVaultData();
+      }, 1000);
     });
     notesTextarea?.addEventListener('change', async () => {
+      if (saveNoteDebounceTimer) clearTimeout(saveNoteDebounceTimer);
       await authManager.saveVaultData();
     });
 
@@ -1815,66 +2073,47 @@ export class SignalRadarHUD {
         updateZoomLabel();
       });
 
-      // Import .tldr
-      const tldrInput = document.getElementById('canvas-tldr-input') as HTMLInputElement;
-      document.getElementById('btn-import-tldr')?.addEventListener('click', () => {
-        tldrInput?.click();
-      });
-      tldrInput?.addEventListener('change', async (e) => {
-        const files = (e.target as HTMLInputElement).files;
-        if (!files || files.length === 0) return;
-        try {
-          const content = await files[0].text();
-          const ok = canvasEngine.importFromTldr(content);
-          if (ok) {
-            this.showToast('📥 Canvas diagram successfully restored from .tldr file!', 'SUCCESS');
-          } else {
-            this.showToast('Failed to parse .tldr file', 'ALERT');
+      // Theme selection
+      document.querySelectorAll('[data-theme]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          const theme = (e.currentTarget as HTMLElement).getAttribute('data-theme') as 'dots' | 'grid' | 'plain';
+          if (theme) {
+            canvasEngine.setGridTheme(theme);
+            document.querySelectorAll('[data-theme]').forEach(b => b.classList.remove('active'));
+            (e.currentTarget as HTMLElement).classList.add('active');
           }
-        } catch (err) {
-          this.showToast(`Import error: ${String(err)}`, 'ALERT');
-        }
-        tldrInput.value = '';
+        });
       });
 
-      // Export .tldr
-      document.getElementById('btn-export-tldr')?.addEventListener('click', () => {
-        const jsonStr = canvasEngine.exportToTldr();
-        const blob = new Blob([jsonStr], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `Classified_Diagram_${new Date().toISOString().split('T')[0]}.tldr`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-        this.showToast('💾 Diagram exported to native .tldr format!', 'SUCCESS');
+      // Stroke width selection
+      document.querySelectorAll('[data-stroke]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          const stroke = parseInt((e.currentTarget as HTMLElement).getAttribute('data-stroke') || '2', 10);
+          canvasEngine.setLineWidth(stroke);
+          document.querySelectorAll('[data-stroke]').forEach(b => b.classList.remove('active'));
+          (e.currentTarget as HTMLElement).classList.add('active');
+        });
       });
 
-      // Export PNG
-      document.getElementById('btn-export-png')?.addEventListener('click', () => {
-        try {
-          const dataUrl = canvasEngine.exportToPng();
-          if (!dataUrl) {
-            this.showToast('Canvas not initialized', 'ALERT');
-            return;
+      // Canvas background color selection
+      document.querySelectorAll('[data-bg]').forEach(dot => {
+        dot.addEventListener('click', async (e) => {
+          const bg = (e.currentTarget as HTMLElement).getAttribute('data-bg');
+          if (bg) {
+            canvasEngine.setBgColor(bg);
+            document.querySelectorAll('[data-bg]').forEach(b => b.classList.remove('active'));
+            (e.currentTarget as HTMLElement).classList.add('active');
+            await authManager.saveVaultData();
           }
-          const a = document.createElement('a');
-          a.href = dataUrl;
-          a.download = `Classified_Whiteboard_${new Date().toISOString().split('T')[0]}.png`;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          this.showToast('🖼️ Canvas exported to high-resolution PNG image!', 'SUCCESS');
-        } catch (err) {
-          this.showToast(`PNG export error: ${String(err)}`, 'ALERT');
-        }
+        });
       });
 
-      document.getElementById('btn-clear-canvas')?.addEventListener('click', () => {
+      // Clear whiteboard canvas
+      document.getElementById('btn-clear-canvas')?.addEventListener('click', async () => {
         if (confirm('Clear all diagram elements on this whiteboard?')) {
           canvasEngine.clear();
+          await authManager.saveVaultData();
+          this.showToast('🧹 Whiteboard cleared and updated in encrypted vault', 'INFO');
         }
       });
     }
@@ -1946,6 +2185,9 @@ export class SignalRadarHUD {
         this.render();
       }
     });
+
+    // Central Settings Modal Events
+    this.settingsModal.attachEvents();
   }
 
   // --- CRYPTO STORAGE HELPERS ---
@@ -1953,28 +2195,59 @@ export class SignalRadarHUD {
     const session = authManager.getSession();
     if (!session.activeKeyBundle) return;
 
-    const rawBuffer = await file.arrayBuffer();
-    const chunkId = `blob-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 8)}`;
-    const encrypted = await CryptoEngine.encrypt(rawBuffer, session.activeKeyBundle.cryptoKey);
-    await blobStore.saveChunk(chunkId, encrypted.combinedBuffer);
-    await FileShredder.shredBuffer(new Uint8Array(rawBuffer), file.name);
+    if (file.size > 150 * 1024 * 1024) {
+      this.showToast(`File '${file.name}' exceeds 150MB maximum vault limit.`, 'ALERT');
+      return;
+    }
 
-    const catalog = blobStore.getCachedCatalog();
-    const newItem: VaultItemMeta = {
-      id: `item-${Date.now().toString(36)}`,
-      name: file.name,
-      mimeType: file.type || 'application/octet-stream',
-      sizeBytes: file.size,
-      createdAt: new Date().toISOString(),
-      tags: ['imported', 'vault'],
-      chunkIds: [chunkId],
-      checksumSha256: 'sha256-verified'
-    };
+    try {
+      const rawBuffer = await file.arrayBuffer();
+      const hashBuffer = await crypto.subtle.digest('SHA-256', rawBuffer);
+      const hashArray = Array.from(new Uint8Array(hashBuffer));
+      const hashHex = hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
 
-    catalog.unshift(newItem);
-    await blobStore.persistCatalog(session.activeKeyBundle.cryptoKey, catalog);
-    searchIndex.buildIndex(catalog);
-    this.render();
+      const chunkId = `blob-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 8)}`;
+      const encrypted = await CryptoEngine.encrypt(rawBuffer, session.activeKeyBundle.cryptoKey);
+      await blobStore.saveChunk(chunkId, encrypted.combinedBuffer);
+      await FileShredder.shredBuffer(new Uint8Array(rawBuffer), file.name);
+
+      const catalog = blobStore.getCachedCatalog();
+      const cleanName = file.name.replace(/[/\\?%*:|"<>]/g, '_').slice(0, 120);
+      const ext = (cleanName.split('.').pop() || '').toLowerCase();
+      let inferredMime = file.type;
+      if (!inferredMime || inferredMime === 'application/octet-stream') {
+        if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp', 'ico'].includes(ext)) {
+          inferredMime = `image/${ext === 'jpg' ? 'jpeg' : ext}`;
+        } else if (['md', 'markdown'].includes(ext)) {
+          inferredMime = 'text/markdown';
+        } else if (['txt', 'log'].includes(ext)) {
+          inferredMime = 'text/plain';
+        } else if (ext === 'json') {
+          inferredMime = 'application/json';
+        } else if (ext === 'csv') {
+          inferredMime = 'text/csv';
+        }
+      }
+
+      const newItem: VaultItemMeta = {
+        id: `item-${Date.now().toString(36)}`,
+        name: cleanName,
+        mimeType: inferredMime || 'application/octet-stream',
+        sizeBytes: file.size,
+        createdAt: new Date().toISOString(),
+        tags: ['imported', 'vault'],
+        chunkIds: [chunkId],
+        checksumSha256: hashHex
+      };
+
+      catalog.unshift(newItem);
+      await blobStore.persistCatalog(session.activeKeyBundle.cryptoKey, catalog);
+      searchIndex.buildIndex(catalog);
+      this.showToast(`Encrypted & stored '${cleanName}' (${this.formatBytes(file.size)})`, 'SUCCESS');
+      this.render();
+    } catch (err) {
+      this.showToast(`Failed to import file '${file.name}': ${String(err)}`, 'ALERT');
+    }
   }
 
   private async createEncryptedTextItem(title: string, content: string, mimeType: string): Promise<void> {
@@ -2015,9 +2288,18 @@ export class SignalRadarHUD {
     this.currentPreviewStream = stream;
     this.previewItemName = item.name;
 
-    if (!item.mimeType.startsWith('image/')) {
-      const response = await fetch(stream.objectUrl);
-      this.previewContentText = await response.text();
+    const ext = (item.name.split('.').pop() || '').toLowerCase();
+    const isImg = item.mimeType.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp', 'ico'].includes(ext);
+
+    if (!isImg) {
+      try {
+        const response = await fetch(stream.objectUrl);
+        this.previewContentText = await response.text();
+      } catch {
+        this.previewContentText = '';
+      }
+    } else {
+      this.previewContentText = '';
     }
     this.render();
   }
@@ -2102,9 +2384,35 @@ export class SignalRadarHUD {
     return `${(bytes / 1048576).toFixed(1)} MB`;
   }
 
+  private updateTitlebarPill(): void {
+    const session = authManager.getSession();
+    const isUnlocked = session.status === 'UNLOCKED' || session.status === 'DECOY_UNLOCKED';
+    const isDecoy = session.status === 'DECOY_UNLOCKED';
+    const net = networkSentinel.getStats();
+    const pill = this.container.querySelector('.titlebar-pill span:last-child');
+    if (pill) {
+      pill.textContent = isUnlocked
+        ? (isDecoy ? 'Decoy Vault (Duress)' : 'Vault Unlocked')
+        : (net.blockedCount > 0 ? `${net.blockedCount} Probes Blocked` : 'Air-Gap Enforced');
+    }
+  }
+
   private subscribeUpdates(): void {
+    const resetTimer = () => authManager.resetAutoLockTimer();
+    ['mousemove', 'keydown', 'pointerdown', 'touchstart', 'scroll'].forEach(evt => {
+      window.addEventListener(evt, resetTimer, { passive: true });
+    });
+
     authManager.subscribe(() => this.render());
-    sentinel.onNetworkChange(() => this.render());
+    sentinel.onNetworkChange(() => {
+      const session = authManager.getSession();
+      const isUnlocked = session.status === 'UNLOCKED' || session.status === 'DECOY_UNLOCKED';
+      if (isUnlocked) {
+        this.updateTitlebarPill();
+      } else {
+        this.render();
+      }
+    });
     sentinel.onEvent(() => {
       if (this.preAuthView === 'logs') this.render();
     });
@@ -2130,6 +2438,17 @@ export class SignalRadarHUD {
     p2pTransfer.subscribe(() => {
       if (this.activeModule === 'airbridge' || this.activeModule === 'files') {
         this.render();
+      }
+    });
+
+    let canvasSaveTimeout: number | null = null;
+    canvasEngine.subscribe(() => {
+      const session = authManager.getSession();
+      if (session.status === 'UNLOCKED' || session.status === 'DECOY_UNLOCKED') {
+        if (canvasSaveTimeout) window.clearTimeout(canvasSaveTimeout);
+        canvasSaveTimeout = window.setTimeout(async () => {
+          await authManager.saveVaultData();
+        }, 1000);
       }
     });
   }

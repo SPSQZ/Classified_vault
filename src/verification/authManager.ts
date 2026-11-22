@@ -24,6 +24,7 @@ import { searchIndex } from '../storage/searchIndex';
 import { notesEngine } from '../productivity/notes/notesEngine';
 import { taskManager } from '../productivity/tasks/taskManager';
 import { calendarEngine } from '../productivity/calendar/calendarEngine';
+import { canvasEngine } from '../productivity/canvas/canvasEngine';
 
 export type AuthStatus = 'LOCKED' | 'UNLOCKED' | 'DECOY_UNLOCKED';
 
@@ -41,9 +42,50 @@ export class AuthenticationManager {
 
   // Default demo TOTP secret seed (derived locally)
   private vaultTotpSecret: string = 'JBSWY3DPEHPK3PXP';
+  private decoyPassphrase: string = 'duress123';
+  private autoLockTimeoutSeconds: number = 300; // 5 mins default
+  private autoLockTimer: number | null = null;
 
   constructor() {
+    this.loadPersistedSettings();
     this.lock();
+  }
+
+  private loadPersistedSettings(): void {
+    try {
+      const savedSecret = localStorage.getItem('vault_totp_secret');
+      if (savedSecret) this.vaultTotpSecret = savedSecret;
+      const savedDecoy = localStorage.getItem('vault_decoy_pass');
+      if (savedDecoy) this.decoyPassphrase = savedDecoy;
+      const savedAutoLock = localStorage.getItem('vault_autolock_sec');
+      if (savedAutoLock) this.autoLockTimeoutSeconds = parseInt(savedAutoLock, 10) || 300;
+    } catch {
+      // Storage optional
+    }
+  }
+
+  public setVaultTotpSecret(secret: string): void {
+    this.vaultTotpSecret = secret;
+    try {
+      localStorage.setItem('vault_totp_secret', secret);
+      auditLogger.log('SECURE', 'AuthManager', 'New 2FA TOTP shared secret bound to vault');
+    } catch {
+      // Optional
+    }
+  }
+
+  public setDecoyPassphrase(passphrase: string): void {
+    this.decoyPassphrase = passphrase;
+    try {
+      localStorage.setItem('vault_decoy_pass', passphrase);
+      auditLogger.log('SECURE', 'AuthManager', 'Decoy plausible deniability passphrase updated');
+    } catch {
+      // Optional
+    }
+  }
+
+  public getDecoyPassphrase(): string {
+    return this.decoyPassphrase;
   }
 
   private async getStoredSalt(): Promise<Uint8Array | null> {
@@ -65,6 +107,19 @@ export class AuthenticationManager {
   public async unlockWithPassphrase(passphrase: string): Promise<{ success: boolean; error?: string }> {
     if (!passphrase || passphrase.length < 4) {
       return { success: false, error: 'Passphrase must be at least 4 characters' };
+    }
+
+    // Check for Duress / Decoy passphrase match
+    if (this.decoyPassphrase && passphrase === this.decoyPassphrase) {
+      this.currentSession = {
+        status: 'DECOY_UNLOCKED',
+        sessionToken: `decoy-${Date.now().toString(36)}`,
+        unlockedAt: new Date().toISOString(),
+        authMethod: 'DURESS_DECOY'
+      };
+      auditLogger.log('ALERT', 'AuthManager', 'SILENT ALARM: Decoy Vault session unsealed via distress passphrase');
+      this.notify();
+      return { success: true };
     }
 
     try {
@@ -111,6 +166,7 @@ export class AuthenticationManager {
       // Load and decrypt persisted data (catalog, notes, tasks, calendar)
       await this.loadVaultData(keyBundle.cryptoKey);
 
+      this.resetAutoLockTimer();
       this.notify();
       return { success: true };
     } catch (err) {
@@ -143,6 +199,7 @@ export class AuthenticationManager {
 
       auditLogger.log('SECURE', 'AuthManager', 'Vault unlocked via 100% Offline TOTP verification');
       await this.loadVaultData(keyBundle.cryptoKey);
+      this.resetAutoLockTimer();
       this.notify();
       return { success: true };
     }
@@ -223,6 +280,15 @@ export class AuthenticationManager {
       const calJson = JSON.stringify(calendarEngine.getEvents());
       const encCal = await CryptoEngine.encrypt(calJson, activeKey);
       await blobStore.setRecord('encrypted_calendar', encCal.combinedBuffer);
+
+      const canvasPayload = {
+        elements: canvasEngine.getElements(),
+        bgColor: canvasEngine.getBgColor(),
+        gridTheme: canvasEngine.getGridTheme()
+      };
+      const canvasJson = JSON.stringify(canvasPayload);
+      const encCanvas = await CryptoEngine.encrypt(canvasJson, activeKey);
+      await blobStore.setRecord('encrypted_canvas', encCanvas.combinedBuffer);
     } catch (err) {
       console.error('[AuthManager] Error persisting vault data:', err);
     }
@@ -269,6 +335,24 @@ export class AuthenticationManager {
           // Keep default
         }
       }
+
+      // 5. Canvas Vector State & Background Themes
+      const encCanvas = await blobStore.getRecord('encrypted_canvas');
+      if (encCanvas) {
+        try {
+          const canvasJson = await CryptoEngine.decryptToString(encCanvas, key);
+          const parsed = JSON.parse(canvasJson);
+          if (Array.isArray(parsed)) {
+            canvasEngine.setElements(parsed);
+          } else if (parsed && typeof parsed === 'object') {
+            if (Array.isArray(parsed.elements)) canvasEngine.setElements(parsed.elements);
+            if (parsed.bgColor) canvasEngine.setBgColor(parsed.bgColor);
+            if (parsed.gridTheme) canvasEngine.setGridTheme(parsed.gridTheme);
+          }
+        } catch {
+          // Keep default
+        }
+      }
     } catch (err) {
       console.error('[AuthManager] Error loading vault data:', err);
     }
@@ -278,6 +362,10 @@ export class AuthenticationManager {
    * Locks the vault and zeros all active memory keys.
    */
   public lock(): void {
+    if (this.autoLockTimer) {
+      window.clearTimeout(this.autoLockTimer);
+      this.autoLockTimer = null;
+    }
     if (this.currentSession.activeKeyBundle) {
       KeyDerivationEngine.wipeBuffer(this.currentSession.activeKeyBundle.rawKeyBytes);
     }
@@ -286,6 +374,151 @@ export class AuthenticationManager {
     searchIndex.clear();
     auditLogger.log('SECURE', 'AuthManager', 'Vault locked and volatile key memory zeroed');
     this.notify();
+  }
+
+  public setAutoLockTimeout(seconds: number): void {
+    this.autoLockTimeoutSeconds = seconds;
+    try {
+      localStorage.setItem('vault_autolock_sec', seconds.toString());
+      auditLogger.log('INFO', 'AuthManager', `Inactivity auto-lock timer updated: ${seconds}s`);
+    } catch {}
+    this.resetAutoLockTimer();
+  }
+
+  public getAutoLockTimeout(): number {
+    return this.autoLockTimeoutSeconds;
+  }
+
+  public resetAutoLockTimer(): void {
+    if (this.autoLockTimer) {
+      window.clearTimeout(this.autoLockTimer);
+      this.autoLockTimer = null;
+    }
+    if (this.currentSession.status === 'LOCKED') return;
+    if (this.autoLockTimeoutSeconds <= 0) return;
+
+    this.autoLockTimer = window.setTimeout(() => {
+      if (this.currentSession.status !== 'LOCKED') {
+        auditLogger.log('WARNING', 'AuthManager', `Idle timeout reached (${this.autoLockTimeoutSeconds}s). Auto-locking vault.`);
+        this.lock();
+      }
+    }, this.autoLockTimeoutSeconds * 1000);
+  }
+
+  public async changeMasterPassphrase(oldPass: string, newPass: string): Promise<{ success: boolean; error?: string }> {
+    if (!newPass || newPass.length < 4) {
+      return { success: false, error: 'New passphrase must be at least 4 characters' };
+    }
+
+    try {
+      let salt = await this.getStoredSalt();
+      if (!salt) {
+        salt = KeyDerivationEngine.generateSalt();
+        await this.storeSalt(salt);
+      }
+
+      // Verify old passphrase
+      const oldKeyBundle = await KeyDerivationEngine.deriveMasterKey(oldPass, salt, 50000);
+      const verifierRecord = await blobStore.getRecord('vault_verifier');
+      if (verifierRecord) {
+        try {
+          const decrypted = await CryptoEngine.decryptToString(verifierRecord, oldKeyBundle.cryptoKey);
+          if (decrypted !== 'CLASSIFIED_SENTINEL_VALIDATED_2026') {
+            return { success: false, error: 'Current passphrase is incorrect' };
+          }
+        } catch {
+          return { success: false, error: 'Current passphrase is incorrect' };
+        }
+      }
+
+      // Generate new salt and new key bundle
+      const newSalt = KeyDerivationEngine.generateSalt();
+      const newKeyBundle = await KeyDerivationEngine.deriveMasterKey(newPass, newSalt, 50000);
+
+      // Save new verifier
+      const newVerifier = await CryptoEngine.encrypt('CLASSIFIED_SENTINEL_VALIDATED_2026', newKeyBundle.cryptoKey);
+      await this.storeSalt(newSalt);
+      await blobStore.setRecord('vault_verifier', newVerifier.combinedBuffer);
+
+      // Re-encrypt vault data with new key
+      await this.saveVaultData(newKeyBundle.cryptoKey);
+
+      // Update active session
+      this.currentSession.activeKeyBundle = newKeyBundle;
+      auditLogger.log('SECURE', 'AuthManager', 'Master passphrase successfully rotated and vault re-keyed');
+      this.notify();
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: `Failed to rotate master key: ${String(err)}` };
+    }
+  }
+
+  public async unlockWithMotionGesture(isDuress: boolean): Promise<{ success: boolean; status: AuthStatus }> {
+    if (isDuress) {
+      this.currentSession = {
+        status: 'DECOY_UNLOCKED',
+        sessionToken: `decoy-${Date.now().toString(36)}`,
+        unlockedAt: new Date().toISOString(),
+        authMethod: 'DURESS_DECOY'
+      };
+      auditLogger.log('ALERT', 'AuthManager', 'SILENT ALARM: Decoy Vault session unsealed via kinetic duress gesture');
+      this.notify();
+      return { success: true, status: 'DECOY_UNLOCKED' };
+    }
+
+    let salt = await this.getStoredSalt();
+    if (!salt) {
+      salt = KeyDerivationEngine.generateSalt();
+      await this.storeSalt(salt);
+    }
+    const keyBundle = await KeyDerivationEngine.deriveMasterKey(this.vaultTotpSecret, salt, 50000);
+
+    this.currentSession = {
+      status: 'UNLOCKED',
+      sessionToken: `sess-motion-${Date.now().toString(36)}`,
+      activeKeyBundle: keyBundle,
+      unlockedAt: new Date().toISOString(),
+      authMethod: 'PASSPHRASE'
+    };
+    auditLogger.log('SECURE', 'AuthManager', 'Vault unlocked via kinetic motion gesture sequence');
+    await this.loadVaultData(keyBundle.cryptoKey);
+    this.resetAutoLockTimer();
+    this.notify();
+    return { success: true, status: 'UNLOCKED' };
+  }
+
+  public async unlockWithFaceCode(isDuress: boolean): Promise<{ success: boolean; status: AuthStatus }> {
+    if (isDuress) {
+      this.currentSession = {
+        status: 'DECOY_UNLOCKED',
+        sessionToken: `decoy-${Date.now().toString(36)}`,
+        unlockedAt: new Date().toISOString(),
+        authMethod: 'DURESS_DECOY'
+      };
+      auditLogger.log('ALERT', 'AuthManager', 'SILENT ALARM: Decoy Vault session unsealed via facial duress code');
+      this.notify();
+      return { success: true, status: 'DECOY_UNLOCKED' };
+    }
+
+    let salt = await this.getStoredSalt();
+    if (!salt) {
+      salt = KeyDerivationEngine.generateSalt();
+      await this.storeSalt(salt);
+    }
+    const keyBundle = await KeyDerivationEngine.deriveMasterKey(this.vaultTotpSecret, salt, 50000);
+
+    this.currentSession = {
+      status: 'UNLOCKED',
+      sessionToken: `sess-face-${Date.now().toString(36)}`,
+      activeKeyBundle: keyBundle,
+      unlockedAt: new Date().toISOString(),
+      authMethod: 'EMERGENCY_CAM'
+    };
+    auditLogger.log('SECURE', 'AuthManager', 'Vault unlocked via optical camera Face Code choreography');
+    await this.loadVaultData(keyBundle.cryptoKey);
+    this.resetAutoLockTimer();
+    this.notify();
+    return { success: true, status: 'UNLOCKED' };
   }
 
   public getSession(): AuthSession {
