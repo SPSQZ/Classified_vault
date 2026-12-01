@@ -2,14 +2,41 @@
   "name": "classified-vault",
   "private": true,
   "version": "0.1.0",
+  "description": "Classified Vault - Sovereign Zero-Trust Local Fortress with Real-Time Signal Sentinel",
+  "author": "Classified Vault",
+  "main": "electron/main.cjs",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "desktop": "npm run build && electron .",
+    "build:exe": "npm run build && electron-builder --win portable --config.win.signAndEditExecutable=false"
+  },
+  "build": {
+    "appId": "com.classifiedvault.sentinel",
+    "productName": "Classified Vault",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*"
+    ],
+    "win": {
+      "target": [
+        "portable"
+      ],
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "Classified-Vault-Portable.exe"
+    }
   },
   "devDependencies": {
     "@types/qrcode": "^1.5.6",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.7.3",
     "vite": "^6.2.0"
   },

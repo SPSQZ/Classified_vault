@@ -121,6 +121,7 @@ node_modules/
 dist/
 build/
 out/
+release/
 .next/
 .turbo/
 npm-debug.log*

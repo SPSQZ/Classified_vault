@@ -1347,6 +1347,14 @@ export class SignalRadarHUD {
 
   // --- EVENT ATTACHMENTS ---
   private attachEvents(): void {
+    // 0. Desktop Window Controls (Electron .exe)
+    const desktopApi = (window as unknown as {
+      vaultDesktop?: { minimize: () => void; maximize: () => void; close: () => void };
+    }).vaultDesktop;
+    document.querySelector('.win-min')?.addEventListener('click', () => desktopApi?.minimize());
+    document.querySelector('.win-max')?.addEventListener('click', () => desktopApi?.maximize());
+    document.querySelector('.win-close')?.addEventListener('click', () => desktopApi?.close());
+
     // 1. Titlebar Hamburger Toggle
     const btnHamburger = document.getElementById('btn-toggle-drawer');
     btnHamburger?.addEventListener('click', () => {
